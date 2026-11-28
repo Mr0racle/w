@@ -26,7 +26,8 @@ class BuiltInCompatibilityTest {
         assertTrue(BuiltInCompatibility.mainThreadBlockEntities(id -> false).isEmpty());
         assertEquals(List.of("simulated:*"),
             BuiltInCompatibility.mainThreadBlockEntities("simulated"::equals));
-        assertTrue(BuiltInCompatibility.mainThreadBlockEntities(
-            id -> id.equals("create") || id.equals("create_connected")).isEmpty());
+        assertEquals(List.of("create:chain_conveyor"),
+            BuiltInCompatibility.mainThreadBlockEntities("create"::equals));
+        assertTrue(BuiltInCompatibility.mainThreadBlockEntities("create_connected"::equals).isEmpty());
     }
 }

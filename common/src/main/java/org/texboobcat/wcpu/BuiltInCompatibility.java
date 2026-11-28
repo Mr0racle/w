@@ -25,8 +25,13 @@ public final class BuiltInCompatibility {
     //
     // Create's redstone links are not listed: the link network is guarded by a lock instead
     // (see LinkNetworkLock), and deferring the link block entities changed their update order.
+    //
+    // Create's chain conveyors are listed as a stopgap: they read block entities and chunks at the
+    // far end of a chain, which a region worker cannot load, and vanilla loads those chunks on
+    // the main thread.
     private static final Map<String, List<String>> MAIN_THREAD_BLOCK_ENTITIES = Map.of(
-        "simulated", List.of("simulated:*"));
+        "simulated", List.of("simulated:*"),
+        "create", List.of("create:chain_conveyor"));
 
     private BuiltInCompatibility() {
     }
