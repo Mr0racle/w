@@ -11,7 +11,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import org.joml.Vector3f;
 import org.texboobcat.wcpu.Config;
-import org.texboobcat.wcpu.guard.ViolationLog;
 import org.texboobcat.wcpu.network.RegionVisualizationPayload;
 import org.texboobcat.wcpu.region.LevelRegionIndex;
 import org.texboobcat.wcpu.region.PhaseStats;
@@ -36,7 +35,6 @@ import java.util.UUID;
 public final class WcpuCommand {
 
     private static final int MAX_REGIONS_SHOWN = 8;
-    private static final int MAX_VIOLATION_SITES_SHOWN = 10;
     private static final Set<UUID> VISUALIZERS = new HashSet<>();
     private static final DustParticleOptions CHUNK_PARTICLE = new DustParticleOptions(
         new Vector3f(1.0F, 1.0F, 1.0F), 2.0F);
@@ -69,7 +67,7 @@ public final class WcpuCommand {
                 .then(Commands.literal("raw")
                     .executes(ctx -> regions(ctx.getSource(), false)))
                 .then(Commands.literal("verbose")
-                    .executes(ctx -> regions(ctx.getSource(), true))))
+                    .executes(ctx -> WcpuVerboseReport.regions(ctx.getSource()))))
             .then(Commands.literal("balance")
                 .executes(ctx -> WcpuReport.balance(ctx.getSource()))
                 .then(Commands.literal("on")
@@ -87,9 +85,9 @@ public final class WcpuCommand {
                     .executes(ctx -> WcpuReport.setWorkers(ctx.getSource(),
                         com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "count")))))
             .then(Commands.literal("violations")
-                .executes(ctx -> violations(ctx.getSource()))
+                .executes(ctx -> WcpuVerboseReport.violations(ctx.getSource()))
                 .then(Commands.literal("clear")
-                    .executes(ctx -> clearViolations(ctx.getSource()))))
+                    .executes(ctx -> WcpuVerboseReport.violationsCleared(ctx.getSource()))))
             .then(Commands.literal("phases")
                 .executes(ctx -> WcpuReport.phases(ctx.getSource()))
                 .then(Commands.literal("raw")
@@ -125,7 +123,7 @@ public final class WcpuCommand {
         return totalRegions;
     }
 
-    private static String executionMode() {
+    static String executionMode() {
         if (!Config.parallelTicking) {
             return "serial (regions.parallelTicking=false)";
         }
@@ -335,42 +333,9 @@ public final class WcpuCommand {
         return active;
     }
 
-    private static int violations(CommandSourceStack source) {
-        ViolationLog log = RegionTracker.violations();
-        long total = log.total();
-        if (total == 0) {
-            source.sendSuccess(() -> Component.literal("wcpu: no ownership violations recorded"), false);
-            return 0;
-        }
-
-        List<String> lines = new ArrayList<>();
-        lines.add(String.format(
-            "wcpu: %d violation(s) across %d distinct site(s)", total, log.distinctSites()));
-
-        int shown = 0;
-        for (ViolationLog.Entry entry : log.entries()) {
-            if (shown++ >= MAX_VIOLATION_SITES_SHOWN) {
-                break;
-            }
-            lines.add(String.format(
-                "  x%d region#%d %s %s [%d, %d] at %s",
-                entry.count(), entry.regionId(), entry.mode(), entry.levelKey(),
-                entry.chunkX(), entry.chunkZ(), entry.site()));
-        }
-        sendLines(source, lines);
-        return (int) Math.min(total, Integer.MAX_VALUE);
-    }
-
     private static void sendLines(CommandSourceStack source, List<String> lines) {
         String response = String.join("\n", lines);
         source.sendSuccess(() -> Component.literal(response), false);
-    }
-
-    private static int clearViolations(CommandSourceStack source) {
-        RegionTracker.violations().clear();
-        org.texboobcat.wcpu.region.ForeignAccessStats.reset();
-        source.sendSuccess(() -> Component.literal("wcpu: violation log cleared"), false);
-        return 1;
     }
 
     private static int toggleVisualization(CommandSourceStack source)

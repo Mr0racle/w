@@ -43,51 +43,51 @@ final class WcpuReport {
 
     // ---- building blocks ---------------------------------------------------------------------
 
-    private static MutableComponent text(String value, ChatFormatting... formats) {
+    static MutableComponent text(String value, ChatFormatting... formats) {
         return Component.literal(value).withStyle(formats);
     }
 
-    private static ChatFormatting level(double ms) {
+    static ChatFormatting level(double ms) {
         if (ms >= BAD_MS) {
             return ChatFormatting.RED;
         }
         return ms >= WARN_MS ? ChatFormatting.YELLOW : ChatFormatting.GREEN;
     }
 
-    private static MutableComponent bar(double ms) {
+    static MutableComponent bar(double ms) {
         int filled = (int) Math.max(0, Math.min(BAR, Math.round(ms / BUDGET_MS * BAR)));
         return text("█".repeat(filled), level(ms)).append(text("░".repeat(BAR - filled), ChatFormatting.DARK_GRAY));
     }
 
-    private static MutableComponent header(String title) {
+    static MutableComponent header(String title) {
         return text("wcpu ", ChatFormatting.GOLD, ChatFormatting.BOLD)
             .append(text("» ", ChatFormatting.DARK_GRAY))
             .append(text(Lang.t(title), ChatFormatting.GRAY));
     }
 
-    private static MutableComponent label(String name, MutableComponent value) {
+    static MutableComponent label(String name, MutableComponent value) {
         return text(Lang.t(name) + " ", ChatFormatting.DARK_AQUA).append(value);
     }
 
-    private static MutableComponent sep() {
+    static MutableComponent sep() {
         return text(SEP, ChatFormatting.DARK_GRAY);
     }
 
-    private static String ms(double nanos) {
+    static String ms(double nanos) {
         return String.format("%.1f ms", nanos / 1_000_000.0);
     }
 
-    private static void send(CommandSourceStack source, MutableComponent line) {
+    static void send(CommandSourceStack source, MutableComponent line) {
         source.sendSuccess(() -> line, false);
     }
 
-    private static double costMs(Region region) {
+    static double costMs(Region region) {
         RegionLoad load = region.load();
         long nanos = load.samples() > 0 ? load.cost() : region.lastTickNanos() + region.lastBlockEntityNanos();
         return nanos / 1_000_000.0;
     }
 
-    private static String dominant(RegionLoad load) {
+    static String dominant(RegionLoad load) {
         double entities = load.average(RegionLoad.Metric.ENTITY);
         double blockEntities = load.average(RegionLoad.Metric.BLOCK_ENTITY);
         double scheduled = load.average(RegionLoad.Metric.SCHEDULED);
@@ -194,7 +194,7 @@ final class WcpuReport {
         }
     }
 
-    private static MutableComponent flag(boolean on) {
+    static MutableComponent flag(boolean on) {
         return on ? text(Lang.t("ON"), ChatFormatting.GREEN) : text(Lang.t("OFF"), ChatFormatting.RED);
     }
 
@@ -262,7 +262,7 @@ final class WcpuReport {
         return total;
     }
 
-    private static MutableComponent regionRow(CommandSourceStack source, LevelRegionIndex index, Region region) {
+    static MutableComponent regionRow(CommandSourceStack source, LevelRegionIndex index, Region region) {
         RegionLoad load = region.load();
         double ms = costMs(region);
         long anySection = region.sections().iterator().nextLong();
