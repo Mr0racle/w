@@ -8,7 +8,8 @@
     "NeoForgeLevelMixin",
     "PersistentEntityCallbackMixin",
     "RedstoneLinkNetworkMixin",
-    "KineticSourceCheckMixin"
+    "KineticSourceCheckMixin",
+    "ChainConnectionCheckMixin"
   ],
   "client": [],
   "injectors": {

@@ -191,8 +191,15 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
             cir.setReturnValue(null);
             return;
         }
-        ChunkAccess chunk = level.getChunkSource().getChunk(
-            pos.getX() >> 4, pos.getZ() >> 4, ChunkStatus.FULL, false);
+        // Vanilla loads the chunk here, so "not loaded" must not be answered as "no block entity":
+        // mods read that as the block being gone (Create drops chain connections and kinetic
+        // sources). Ask for the chunk the way getChunk does, which pauses parallel ticking so the
+        // main thread loads it.
+        ChunkAccess chunk = ((LevelRegionIndex.RegionalChunkAccess) level.getChunkSource())
+            .wcpu$getChunkForWorker(pos.getX() >> 4, pos.getZ() >> 4, ChunkStatus.FULL, true);
+        if (chunk == null) {
+            throw new org.texboobcat.wcpu.region.ChunkUnavailableException();
+        }
         cir.setReturnValue(chunk instanceof LevelChunk levelChunk
             ? levelChunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE)
             : null);
