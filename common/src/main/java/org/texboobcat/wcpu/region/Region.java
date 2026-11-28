@@ -17,6 +17,7 @@ public final class Region {
     private final LongSet sectionsView = LongSets.unmodifiable(this.sections);
 
     private volatile long lastTickNanos;
+    private final HeavyRegionLog.Tracker heavy = new HeavyRegionLog.Tracker();
     private volatile long lastBlockEntityNanos;
 
     // Smoothed per-phase CPU load (entities, block entities, scheduled ticks, queue, CPU share).
@@ -92,6 +93,9 @@ public final class Region {
     public void recordTick(long nanos) {
         this.lastTickNanos = nanos;
         this.load.add(RegionLoad.Metric.TICK, nanos);
+        if (this.heavy.observe(System.nanoTime(), nanos * this.tickDivisor())) {
+            HeavyRegionLog.report(this, this.heavy.averageMillis());
+        }
     }
 
     public RegionLoad load() {
