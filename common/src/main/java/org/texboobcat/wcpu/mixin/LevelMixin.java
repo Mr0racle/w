@@ -187,17 +187,16 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
         cir.setReturnValue(unavailable ? null : wcpu$workerBlockEntity(level, pos));
     }
 
-    // Vanilla loads the chunk here, so "not loaded" must not be answered as "no block entity":
-    // mods read that as the block being gone (Create drops chain connections and kinetic
-    // sources). Ask for the chunk the way getChunk does, which pauses parallel ticking so the
-    // main thread loads it.
+    // Vanilla loads an unloaded chunk here. Inside a block entity tick that is answered by running
+    // the tick on the main thread instead ("no block entity" would read as "the block is gone" to
+    // mods such as Create); elsewhere an unloaded chunk still answers "none".
     @Unique
     @Nullable
     private static BlockEntity wcpu$workerBlockEntity(ServerLevel level, BlockPos pos) {
-        ChunkAccess chunk = ((LevelRegionIndex.RegionalChunkAccess) level.getChunkSource())
-            .wcpu$getChunkForWorker(pos.getX() >> 4, pos.getZ() >> 4, ChunkStatus.FULL, true);
-        if (chunk == null) {
-            throw new org.texboobcat.wcpu.region.ChunkUnavailableException();
+        ChunkAccess chunk = level.getChunkSource().getChunk(
+            pos.getX() >> 4, pos.getZ() >> 4, ChunkStatus.FULL, false);
+        if (chunk == null && org.texboobcat.wcpu.region.CompatibilityTicks.inBlockEntityTick()) {
+            throw new org.texboobcat.wcpu.region.MainThreadRetry();
         }
         return chunk instanceof LevelChunk levelChunk
             ? levelChunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE)

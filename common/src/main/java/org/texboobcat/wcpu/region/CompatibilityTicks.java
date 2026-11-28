@@ -109,18 +109,47 @@ public final class CompatibilityTicks {
         return true;
     }
 
+    private static final ThreadLocal<Boolean> IN_BLOCK_ENTITY_TICK = ThreadLocal.withInitial(() -> false);
+
+    public static boolean inBlockEntityTick() {
+        return IN_BLOCK_ENTITY_TICK.get();
+    }
+
     public static void tickBlockEntity(BlockEntityType<?> type, Runnable tick) {
+        IN_BLOCK_ENTITY_TICK.set(true);
         try {
             tick.run();
         } catch (RuntimeException | Error failure) {
-            if (RegionWorkers.isWorkerThread()) {
-                String blockEntityTypeId = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(type)
-                    .toString();
-                throw blockEntityTickFailure(blockEntityTypeId, failure);
-            }
-            throw failure;
+            handleBlockEntityFailure(type, tick, failure);
+        } finally {
+            IN_BLOCK_ENTITY_TICK.set(false);
         }
     }
+
+    private static void handleBlockEntityFailure(BlockEntityType<?> type, Runnable tick,
+                                                 Throwable failure) {
+        String typeId = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(type).toString();
+        if (RegionWorkers.isWorkerThread() && MainThreadRetry.causedBy(failure)) {
+            // Learned per type: from now on this block entity type ticks on the main thread.
+            if (LEARNED.add(type)) {
+                org.slf4j.LoggerFactory.getLogger(CompatibilityTicks.class).info(
+                    "wcpu: {} reads chunks that are not loaded; ticking it on the main thread", typeId);
+            }
+            WcpuApi.registerMainThreadBlockEntity(type);
+            DeferredMainThreadWork.deferGlobal(MainThreadBoundaries.Boundary.MOD_COMPATIBILITY, tick);
+            return;
+        }
+        if (RegionWorkers.isWorkerThread()) {
+            throw blockEntityTickFailure(typeId, failure);
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw (RuntimeException) failure;
+    }
+
+    private static final java.util.Set<BlockEntityType<?>> LEARNED =
+        java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private static final class TickFailure extends RuntimeException {
 
