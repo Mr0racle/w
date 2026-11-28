@@ -69,23 +69,24 @@ class RegionThrottleTest {
 
     @Test
     void divisorIsCappedRatherThanHalvedForever() {
-        List<Region> regions = regionsCosting(10_000.0);
-        throttle(regions, 1);
-        assertTrue(regions.get(0).tickDivisor() <= MAX_DIVISOR);
+        // Below the extreme limit, so only the cap stops the doubling.
+        List<Region> regions = regionsCosting(90.0);
+        RegionThrottle.apply(regions, true, ms(1.0), FLOOR, MAX_DIVISOR, 1);
+        assertEquals(MAX_DIVISOR, regions.get(0).tickDivisor());
     }
 
     @Test
     void nonPowerOfTwoCapIsHonoredExactly() {
-        List<Region> regions = regionsCosting(10_000.0);
-        RegionThrottle.apply(regions, true, BUDGET, FLOOR, 3, 1);
+        List<Region> regions = regionsCosting(90.0);
+        RegionThrottle.apply(regions, true, ms(1.0), FLOOR, 3, 1);
         assertEquals(3, regions.get(0).tickDivisor());
     }
 
     @Test
     void cappedRegionDoesNotPreventThrottlingOtherRegions() {
-        List<Region> regions = regionsCosting(10_000.0, 1_000.0);
-        RegionThrottle.apply(regions, true, ms(700.0), FLOOR, MAX_DIVISOR, 1);
-        assertTrue(RegionThrottle.projectedTickNanos(regions, 1) <= ms(700.0),
+        List<Region> regions = regionsCosting(90.0, 60.0);
+        RegionThrottle.apply(regions, true, ms(12.0), FLOOR, MAX_DIVISOR, 1);
+        assertTrue(RegionThrottle.projectedTickNanos(regions, 1) <= ms(12.0),
             "the remaining region can still be throttled enough to meet the budget");
     }
 
