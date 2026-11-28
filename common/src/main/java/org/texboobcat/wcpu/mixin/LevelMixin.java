@@ -158,10 +158,15 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
             || !((Object) this instanceof ServerLevel level)) {
             return;
         }
+        // Inside a block entity tick a missing chunk is not a reason to pause every region: the
+        // tick is run again on the main thread, which loads the chunk as vanilla would.
+        boolean retryOnMain = org.texboobcat.wcpu.region.CompatibilityTicks.inBlockEntityTick();
         ChunkAccess chunk = ((LevelRegionIndex.RegionalChunkAccess) level.getChunkSource())
-            .wcpu$getChunkForWorker(x, z, status, load);
+            .wcpu$getChunkForWorker(x, z, status, load && !retryOnMain);
         if (chunk == null && load) {
-            throw new org.texboobcat.wcpu.region.ChunkUnavailableException();
+            throw retryOnMain
+                ? new org.texboobcat.wcpu.region.MainThreadRetry()
+                : new org.texboobcat.wcpu.region.ChunkUnavailableException();
         }
         cir.setReturnValue(chunk);
     }
