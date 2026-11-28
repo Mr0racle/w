@@ -7,7 +7,8 @@
     "BlockDropCaptureMixin",
     "NeoForgeLevelMixin",
     "PersistentEntityCallbackMixin",
-    "RedstoneLinkNetworkMixin"
+    "RedstoneLinkNetworkMixin",
+    "KineticSourceCheckMixin"
   ],
   "client": [],
   "injectors": {
