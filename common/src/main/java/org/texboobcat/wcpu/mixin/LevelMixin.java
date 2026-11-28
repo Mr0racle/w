@@ -183,26 +183,25 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
             }
             return;
         }
-        if (level.isOutsideBuildHeight(pos)) {
-            cir.setReturnValue(null);
-            return;
-        }
-        if (wcpu$foreignRegionBusy(level, pos)) {
-            cir.setReturnValue(null);
-            return;
-        }
-        // Vanilla loads the chunk here, so "not loaded" must not be answered as "no block entity":
-        // mods read that as the block being gone (Create drops chain connections and kinetic
-        // sources). Ask for the chunk the way getChunk does, which pauses parallel ticking so the
-        // main thread loads it.
+        boolean unavailable = level.isOutsideBuildHeight(pos) || wcpu$foreignRegionBusy(level, pos);
+        cir.setReturnValue(unavailable ? null : wcpu$workerBlockEntity(level, pos));
+    }
+
+    // Vanilla loads the chunk here, so "not loaded" must not be answered as "no block entity":
+    // mods read that as the block being gone (Create drops chain connections and kinetic
+    // sources). Ask for the chunk the way getChunk does, which pauses parallel ticking so the
+    // main thread loads it.
+    @Unique
+    @Nullable
+    private static BlockEntity wcpu$workerBlockEntity(ServerLevel level, BlockPos pos) {
         ChunkAccess chunk = ((LevelRegionIndex.RegionalChunkAccess) level.getChunkSource())
             .wcpu$getChunkForWorker(pos.getX() >> 4, pos.getZ() >> 4, ChunkStatus.FULL, true);
         if (chunk == null) {
             throw new org.texboobcat.wcpu.region.ChunkUnavailableException();
         }
-        cir.setReturnValue(chunk instanceof LevelChunk levelChunk
+        return chunk instanceof LevelChunk levelChunk
             ? levelChunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE)
-            : null);
+            : null;
     }
 
     // A block entity is only safe to touch from the region that ticks it. When a worker reaches
