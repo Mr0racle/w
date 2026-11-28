@@ -10,7 +10,14 @@ import java.util.List;
 // Doubles the most expensive region's divisor until projected work fits the tick budget.
 // Parallel projection uses max(largest region, total work / worker lanes); serial uses total work.
 // Regions below minThrottleMillis remain unthrottled to avoid reacting to measurement noise.
+//
+// A region whose whole-tick cost reaches EXTREME_NANOS is dropped to EXTREME_DIVISOR (1 TPS)
+// regardless of the budget, so that one runaway area cannot hold the server hostage. It is
+// released only once its cost falls below half the threshold, so it does not flap.
 public final class RegionThrottle {
+
+    static final long EXTREME_NANOS = 100_000_000L;
+    static final int EXTREME_DIVISOR = 20;
 
     private RegionThrottle() {
     }
@@ -89,8 +96,12 @@ public final class RegionThrottle {
                                                          long floorNanos) {
         List<Region> candidates = new ArrayList<>(regions.size());
         for (Region region : regions) {
+            boolean wasExtreme = region.tickDivisor() >= EXTREME_DIVISOR;
             region.setTickDivisor(1);
-            if (region.costNanos() > floorNanos) {
+            long cost = region.costNanos();
+            if (cost >= (wasExtreme ? EXTREME_NANOS / 2 : EXTREME_NANOS)) {
+                region.setTickDivisor(EXTREME_DIVISOR);
+            } else if (cost > floorNanos) {
                 candidates.add(region);
             }
         }

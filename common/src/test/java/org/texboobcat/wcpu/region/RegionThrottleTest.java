@@ -207,4 +207,38 @@ class RegionThrottleTest {
     // parallelLanes is deliberately not tested here: it reads Config, which cannot be loaded
     // outside a running game. It is the wiring, and the lane count it produces is covered above
     // by passing lanes explicitly.
+
+    @Test
+    void aRegionOverTheExtremeLimitDropsToOneTpsEvenInsideTheBudget() {
+        List<Region> regions = regionsCosting(120.0, 3.0);
+        RegionThrottle.apply(regions, true, ms(500.0), FLOOR, MAX_DIVISOR, 4);
+        assertEquals(20, regions.get(0).tickDivisor());
+        assertEquals(1, regions.get(1).tickDivisor());
+    }
+
+    @Test
+    void anExtremeRegionIsReleasedOnlyBelowHalfTheLimit() {
+        List<Region> regions = regionsCosting(120.0);
+        RegionThrottle.apply(regions, true, ms(500.0), FLOOR, MAX_DIVISOR, 4);
+        assertEquals(20, regions.get(0).tickDivisor());
+
+        for (int i = 0; i < 20; i++) {
+            regions.get(0).updateCost(ms(70.0), 0L);
+        }
+        RegionThrottle.apply(regions, true, ms(500.0), FLOOR, MAX_DIVISOR, 4);
+        assertEquals(20, regions.get(0).tickDivisor());
+
+        for (int i = 0; i < 20; i++) {
+            regions.get(0).updateCost(ms(10.0), 0L);
+        }
+        RegionThrottle.apply(regions, true, ms(500.0), FLOOR, MAX_DIVISOR, 4);
+        assertEquals(1, regions.get(0).tickDivisor());
+    }
+
+    @Test
+    void extremeThrottlingFollowsTheAdaptiveSwitch() {
+        List<Region> regions = regionsCosting(120.0);
+        RegionThrottle.apply(regions, false, ms(500.0), FLOOR, MAX_DIVISOR, 4);
+        assertEquals(1, regions.get(0).tickDivisor());
+    }
 }

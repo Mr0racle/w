@@ -106,6 +106,10 @@ and block entities outside regions all consume time that regions cannot control,
 region budget is whatever remains under `targetTickMillis`. If the server is comfortably holding
 20 TPS, nothing is throttled.
 
+Extreme case: a region whose whole-tick cost reaches 100 ms is dropped straight to 1 TPS (1/20), whatever
+the budget says, so a runaway area cannot hold up the main thread. It is released once its cost falls
+below 50 ms. This applies only while `regions.adaptiveThrottling` is on.
+
 ### Parallel region ticking
 
 Separate regions cannot interact during a tick, which makes it possible to run them on different
