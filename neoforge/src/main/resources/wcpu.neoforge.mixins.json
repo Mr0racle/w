@@ -10,6 +10,7 @@
     "RedstoneLinkNetworkMixin",
     "KineticSourceCheckMixin",
     "KineticNetworkPresenceMixin",
+    "SablePhysicsTimingMixin",
     "ChainConnectionCheckMixin"
   ],
   "client": [],

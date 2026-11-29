@@ -22,7 +22,8 @@ public final class PhaseStats {
         ENTITIES("entities"),
         BLOCK_ENTITIES("block-entities"),
         PATHFINDING("pathfinding"),
-        DEFERRED_COMMITS("deferred-commits");
+        DEFERRED_COMMITS("deferred-commits"),
+        SABLE_PHYSICS("sable-physics");
 
         private final String label;
 
