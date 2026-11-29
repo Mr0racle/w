@@ -289,6 +289,9 @@ final class WcpuReport {
             .append(text("T" + region.lastWorkerIndex(), ChatFormatting.DARK_AQUA));
         if (region.throttled()) {
             row.append(text(Lang.f(" throttled %s", region.rateLabel()), ChatFormatting.YELLOW));
+            if (region.forcedRung() >= 0) {
+                row.append(text(Lang.t(" (set by admin)"), ChatFormatting.GOLD));
+            }
         }
         boolean sameLevel = index.levelKey().equals(source.getLevel().dimension().location().toString());
         return row.withStyle(style -> {

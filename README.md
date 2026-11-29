@@ -245,6 +245,7 @@ All commands need operator permission level 2.
 | `/wcpu workers [N\|all\|auto]` | show worker threads, or set their number (`all` = every CPU core, `auto` = default) |
 | `/wcpu phases [raw]` | where time goes: worker and main-thread work per boundary, queue depth, failures |
 | `/wcpu violations [clear]` | thread-ownership violations recorded since start (should be empty) |
+| `/wcpu throttle [set <id\|here> <rate> \| clear <id\|here\|all>]` | slow a region down by hand (rates 1/1, 3/4, 1/2, 1/3, 1/4, 1/5, 1/8, 1/10, 1/16, 1/20); lasts until cleared or restart |
 | `/wcpu visualize [on\|off]` | show region and chunk borders in the world (needs the mod on the client for the full overlay; otherwise particles are used) |
 | `/wcpu config` | list every setting; hover shows the description, default and range, click to edit |
 | `/wcpu config <setting>` | show one setting with its description |

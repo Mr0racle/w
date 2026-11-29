@@ -77,9 +77,21 @@ public final class RegionThrottle {
     }
 
     // The policy, with every input explicit. laneNanos is the most region work one worker may
-    // carry per tick, judged on the slowly averaged cost.
+    // carry per tick, judged on the slowly averaged cost. A rate an admin pinned with
+    // /wcpu throttle wins over everything above, whether or not adaptive throttling is on.
     static void apply(Collection<Region> regions, boolean adaptive, long budgetNanos,
                       long floorNanos, int maxDivisor, int lanes, long laneNanos) {
+        applyAdaptive(regions, adaptive, budgetNanos, floorNanos, maxDivisor, lanes, laneNanos);
+        for (Region region : regions) {
+            if (region.forcedRung() >= 0) {
+                setRung(region, region.forcedRung());
+                region.setRelax(-1, 0);
+            }
+        }
+    }
+
+    private static void applyAdaptive(Collection<Region> regions, boolean adaptive, long budgetNanos,
+                                      long floorNanos, int maxDivisor, int lanes, long laneNanos) {
         if (!adaptive) {
             for (Region region : regions) {
                 region.setTickDivisor(1);
@@ -172,6 +184,20 @@ public final class RegionThrottle {
     // the faster rate is never let back in just because the estimate dipped for a moment.
     static final long RELAX_LIMIT_NANOS = 50_000_000L;
     static final int RELAX_STABLE_TICKS = 40;
+
+    // The rates an admin can pin a region to: "1/1" is full speed, then 3/4, 1/2 ... 1/20.
+    public static List<String> rungLabels() {
+        List<String> labels = new ArrayList<>();
+        for (int i = 0; i < RUNG_DIVISOR.length; i++) {
+            labels.add(RUNG_KEEP[i] + "/" + RUNG_DIVISOR[i]);
+        }
+        return labels;
+    }
+
+    // The rung for a label from rungLabels(), or -1.
+    public static int parseRung(String label) {
+        return rungLabels().indexOf(label);
+    }
 
     static int rungOf(Region region) {
         int divisor = region.tickDivisor();

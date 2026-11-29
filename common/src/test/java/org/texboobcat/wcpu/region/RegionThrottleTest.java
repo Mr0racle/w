@@ -343,4 +343,37 @@ class RegionThrottleTest {
         withLane(regions, 1, 25.0);
         assertTrue(regions.get(0).tickDivisor() > 1);
     }
+
+    // ---- pinning by hand (/wcpu throttle) ----------------------------------------------------
+
+    @Test
+    void aPinnedRegionKeepsItsRateEvenWithAdaptiveThrottlingOffAndNoLoad() {
+        List<Region> regions = regionsCosting(0.5);
+        regions.get(0).setForcedRung(RegionThrottle.parseRung("1/4"));
+        RegionThrottle.apply(regions, false, ms(500.0), FLOOR, MAX_DIVISOR, 4);
+        assertEquals(1, regions.get(0).keep());
+        assertEquals(4, regions.get(0).tickDivisor());
+        for (int i = 0; i < 100; i++) {
+            RegionThrottle.apply(regions, true, ms(500.0), FLOOR, MAX_DIVISOR, 4);
+        }
+        assertEquals(4, regions.get(0).tickDivisor(), "the adaptive policy must not relax a pinned region");
+    }
+
+    @Test
+    void clearingThePinReturnsTheRegionToThePolicy() {
+        List<Region> regions = regionsCosting(0.5);
+        regions.get(0).setForcedRung(RegionThrottle.parseRung("1/4"));
+        RegionThrottle.apply(regions, true, ms(500.0), FLOOR, MAX_DIVISOR, 4);
+        regions.get(0).setForcedRung(-1);
+        applyTimes(regions, RegionThrottle.RELAX_STABLE_TICKS);
+        assertEquals(1, regions.get(0).tickDivisor());
+    }
+
+    @Test
+    void ratesAreParsedFromTheLadder() {
+        assertEquals(0, RegionThrottle.parseRung("1/1"));
+        assertEquals(1, RegionThrottle.parseRung("3/4"));
+        assertEquals(9, RegionThrottle.parseRung("1/20"));
+        assertEquals(-1, RegionThrottle.parseRung("2/3"));
+    }
 }

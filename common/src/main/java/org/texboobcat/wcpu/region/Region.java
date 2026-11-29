@@ -36,6 +36,8 @@ public final class Region {
     // A throttled region runs keep of every tickDivisor member slices on each tick: rate keep/tickDivisor.
     private volatile int keep = 1;
     // Relaxation bookkeeping, owned by RegionThrottle (main thread only).
+    // Rung an admin pinned this region to (/wcpu throttle), or -1. Overrides the adaptive policy.
+    private volatile int forcedRung = -1;
     private int relaxTarget = -1;
     private int relaxStreak;
 
@@ -183,6 +185,14 @@ public final class Region {
             // cycle deterministically, rather than all firing on the same tick.
             this.phase = divisor <= 1 ? 0 : Math.floorMod(this.id * 2654435761L, divisor);
         }
+    }
+
+    public int forcedRung() {
+        return this.forcedRung;
+    }
+
+    public void setForcedRung(int rung) {
+        this.forcedRung = rung;
     }
 
     public int relaxTarget() {

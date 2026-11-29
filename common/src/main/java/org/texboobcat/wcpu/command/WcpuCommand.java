@@ -58,6 +58,7 @@ public final class WcpuCommand {
             .requires(source -> source.hasPermission(2))
             .then(WcpuConfigCommand.node())
             .then(WcpuConfigCommand.languageNode())
+            .then(WcpuThrottleCommand.node())
             .then(Commands.literal("status")
                 .executes(ctx -> WcpuReport.status(ctx.getSource())))
             .then(Commands.literal("regions")
