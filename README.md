@@ -205,6 +205,7 @@ they are read while a world is being built. A setting file from the old Tessella
 | `regions.targetTickMillis` | `45.0` | tick time to steer toward; raise to intervene later |
 | `regions.minThrottleMillis` | `2.0` | regions cheaper than this are never slowed |
 | `regions.maxTickDivisor` | `16` | slowest a region may be driven (1.25 TPS) |
+| `regions.laneBudgetMillis` | `25.0` | most region work (ms per tick) one worker thread may carry; regions are slowed to fit |
 | `regions.assertShardOwnership` | `false` | debug check of entity-storage ownership |
 | `compatibility.serializeEntityTicks` | `false` | entity tick bodies never overlap across workers |
 | `compatibility.mainThreadEntities` | `["creaturefeature:toadstool", "#ritchiesprojectilelib:precise_motion"]` | entity types ticked on the main thread. Accepts ids, `mod:*` and `#namespace:tag`. Built-in rules add Create Big Cannons projectiles automatically |

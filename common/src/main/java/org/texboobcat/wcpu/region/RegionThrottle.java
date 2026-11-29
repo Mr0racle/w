@@ -38,7 +38,8 @@ public final class RegionThrottle {
                 (long) (Config.regionBudgetMillis * 1_000_000.0)),
             (long) (Config.minThrottleMillis * 1_000_000.0),
             Config.maxTickDivisor,
-            parallelLanes(regions.size()));
+            parallelLanes(regions.size()),
+            (long) (Config.laneBudgetMillis * 1_000_000.0));
     }
 
     // How much of a tick region work may take.
@@ -69,9 +70,16 @@ public final class RegionThrottle {
         return Math.max(floorNanos, targetNanos - overhead);
     }
 
-    // The policy, with every input explicit.
+    // The policy without the per-worker limit.
     static void apply(Collection<Region> regions, boolean adaptive, long budgetNanos,
                       long floorNanos, int maxDivisor, int lanes) {
+        apply(regions, adaptive, budgetNanos, floorNanos, maxDivisor, lanes, Long.MAX_VALUE);
+    }
+
+    // The policy, with every input explicit. laneNanos is the most region work one worker may
+    // carry per tick, judged on the slowly averaged cost.
+    static void apply(Collection<Region> regions, boolean adaptive, long budgetNanos,
+                      long floorNanos, int maxDivisor, int lanes, long laneNanos) {
         if (!adaptive) {
             for (Region region : regions) {
                 region.setTickDivisor(1);
@@ -93,7 +101,61 @@ public final class RegionThrottle {
             candidates.sort(Comparator.comparingLong(RegionThrottle::contribution).reversed());
             throttle(all, candidates, projected, budgetNanos, maxRung(maxDivisor), lanes);
         }
+        enforceLaneBudget(all, floorNanos, maxRung(maxDivisor), lanes, laneNanos);
         relax(all, previous);
+    }
+
+    // Per-worker limit. The overall budget follows how the server is doing, so on a healthy server a
+    // single 40 ms region fits it and is never slowed even though its worker is busy for most of the
+    // tick. This pass holds the work one worker carries (the largest region, or the total spread
+    // over the workers) under laneNanos. It reads the slowly averaged cost so that a short spike
+    // does not move a region to another rate.
+    private static void enforceLaneBudget(List<Region> all, long floorNanos, int maxRung, int lanes,
+                                          long laneNanos) {
+        if (laneNanos == Long.MAX_VALUE) {
+            return;
+        }
+        long projected = laneProjection(all, lanes);
+        while (projected > laneNanos) {
+            Region worst = worstThrottlable(all, floorNanos, maxRung);
+            if (worst == null) {
+                return;
+            }
+            setRung(worst, rungOf(worst) + 1);
+            projected = laneProjection(all, lanes);
+        }
+    }
+
+    // The region adding the most to a worker's load that can still be slowed one more rung.
+    private static Region worstThrottlable(List<Region> all, long floorNanos, int maxRung) {
+        Region worst = null;
+        long worstShare = 0L;
+        for (Region region : all) {
+            int rung = rungOf(region);
+            long share = slowContribution(region);
+            boolean canStep = rung < EXTREME_RUNG && rung < maxRung;
+            if (canStep && region.slowCostNanos() > floorNanos && share > worstShare) {
+                worst = region;
+                worstShare = share;
+            }
+        }
+        return worst;
+    }
+
+    private static long slowContribution(Region region) {
+        return (long) (region.slowCostNanos() / region.slowdown());
+    }
+
+    // The work the busiest worker carries: the larger of the biggest region and the even share.
+    static long laneProjection(List<Region> regions, int lanes) {
+        long sum = 0L;
+        long largest = 0L;
+        for (Region region : regions) {
+            long share = slowContribution(region);
+            sum += share;
+            largest = Math.max(largest, share);
+        }
+        return lanes <= 1 ? sum : Math.max(largest, sum / lanes);
     }
 
     // ---- the ladder ------------------------------------------------------------------------

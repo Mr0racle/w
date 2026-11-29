@@ -50,6 +50,7 @@ public final class WcpuFabricConfig {
             decimal(config, "regions.targetTickMillis", 45.0, 5.0, 50.0),
             decimal(config, "regions.minThrottleMillis", 2.0, 0.0, 50.0),
             integer(config, "regions.maxTickDivisor", 16, 1, 64),
+            decimal(config, "regions.laneBudgetMillis", 25.0, 5.0, 50.0),
             bool(config, "regions.shardEntityStorage", true),
             bool(config, "regions.assertShardOwnership", false),
             bool(config, "regions.parallelTicking", true),

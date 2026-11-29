@@ -22,7 +22,7 @@ public final class Config {
     private static final Values DEFAULTS = new Values(
         true, 2, 2, 200,
         true, true, true, true,
-        true, 25.0, 45.0, 2.0, 16,
+        true, 25.0, 45.0, 2.0, 16, 25.0,
         true, false, true, true, true, true,
         0, true, false, DEFAULT_MAIN_THREAD_ENTITIES, false, false, false);
 
@@ -39,6 +39,7 @@ public final class Config {
     public static double targetTickMillis;
     public static double minThrottleMillis;
     public static int maxTickDivisor;
+    public static double laneBudgetMillis;
     public static boolean shardEntityStorage;
     public static boolean assertShardOwnership;
     public static boolean parallelTicking;
@@ -110,6 +111,7 @@ public final class Config {
         targetTickMillis = values.targetTickMillis();
         minThrottleMillis = values.minThrottleMillis();
         maxTickDivisor = values.maxTickDivisor();
+        laneBudgetMillis = values.laneBudgetMillis();
         shardEntityStorage = values.shardEntityStorage();
         assertShardOwnership = values.assertShardOwnership();
         parallelTicking = values.parallelTicking();
@@ -132,6 +134,7 @@ public final class Config {
                          boolean scopedBlockEvents, boolean adaptiveThrottling,
                          double regionBudgetMillis, double targetTickMillis,
                          double minThrottleMillis, int maxTickDivisor,
+                         double laneBudgetMillis,
                          boolean shardEntityStorage, boolean assertShardOwnership,
                          boolean parallelTicking, boolean directWorkerChunkReads,
                          boolean parallelNaturalSpawning, boolean asyncRegionLoops,

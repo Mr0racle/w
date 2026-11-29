@@ -129,6 +129,18 @@ public final class WcpuNeoForgeConfig {
             "being slowed further, so a broken region cannot be throttled into looking frozen.")
         .defineInRange("regions.maxTickDivisor", 16, 1, 64);
 
+    private static final ModConfigSpec.DoubleValue LANE_BUDGET_MILLIS = BUILDER
+        .comment(
+            "How much region work one worker thread may carry per tick, in milliseconds. Regions",
+            "are slowed until the work spread over the workers (and the largest single region)",
+            "fits under this, even when the server as a whole has time to spare. This stops one",
+            "region from keeping a worker busy for most of a tick without ever being throttled.",
+            "It is judged on a slowly averaged cost, so a short spike does not change the mode.",
+            "",
+            "Defaults to 25 ms. Raise it on a server with spare cores; lower it when the workers",
+            "share cores with the main thread.")
+        .defineInRange("regions.laneBudgetMillis", 25.0, 5.0, 50.0);
+
     private static final ModConfigSpec.BooleanValue SHARD_ENTITY_STORAGE = BUILDER
         .comment(
             "Split the level's entity section storage into one shard per region",
@@ -315,7 +327,7 @@ public final class WcpuNeoForgeConfig {
             SCOPED_ENTITY_TICKING.get(), SCOPED_BLOCK_ENTITY_TICKING.get(),
             atStartup(SCOPED_SCHEDULED_TICKS), SCOPED_BLOCK_EVENTS.get(), ADAPTIVE_THROTTLING.get(),
             REGION_BUDGET_MILLIS.get(), TARGET_TICK_MILLIS.get(), MIN_THROTTLE_MILLIS.get(),
-            MAX_TICK_DIVISOR.get(), atStartup(SHARD_ENTITY_STORAGE), ASSERT_SHARD_OWNERSHIP.get(),
+            MAX_TICK_DIVISOR.get(), LANE_BUDGET_MILLIS.get(), atStartup(SHARD_ENTITY_STORAGE), ASSERT_SHARD_OWNERSHIP.get(),
             PARALLEL_TICKING.get(), DIRECT_WORKER_CHUNK_READS.get(),
             PARALLEL_NATURAL_SPAWNING.get(), ASYNC_REGION_LOOPS.get(), WORKER_THREADS.get(),
             atStartup(THREAD_LOCAL_RANDOM), SERIALIZE_ENTITY_TICKS.get(),

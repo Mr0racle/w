@@ -206,6 +206,7 @@ wcpu работает по этой схеме владения без C2ME и �
 | `regions.targetTickMillis` | `45.0` | целевое время тика; увеличьте, чтобы вмешательство начиналось позже |
 | `regions.minThrottleMillis` | `2.0` | регионы дешевле этого значения никогда не замедляются |
 | `regions.maxTickDivisor` | `16` | максимальное замедление региона (1,25 TPS) |
+| `regions.laneBudgetMillis` | `25.0` | сколько работы регионов (мс за тик) может нести один рабочий поток; регионы замедляются, чтобы уложиться |
 | `regions.assertShardOwnership` | `false` | отладочная проверка владения хранилищем сущностей |
 | `compatibility.serializeEntityTicks` | `false` | тела тиков сущностей не пересекаются между рабочими потоками |
 | `compatibility.mainThreadEntities` | `["creaturefeature:toadstool", "#ritchiesprojectilelib:precise_motion"]` | типы сущностей, обрабатываемые в главном потоке. Принимает id, `mod:*` и `#namespace:tag`. Встроенные правила сами добавляют снаряды Create Big Cannons |

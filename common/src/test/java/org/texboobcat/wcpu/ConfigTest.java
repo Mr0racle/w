@@ -35,6 +35,7 @@ class ConfigTest {
         assertEquals(45.0, Config.targetTickMillis);
         assertEquals(2.0, Config.minThrottleMillis);
         assertEquals(16, Config.maxTickDivisor);
+        assertEquals(25.0, Config.laneBudgetMillis);
         assertTrue(Config.shardEntityStorage);
         assertFalse(Config.assertShardOwnership);
         assertTrue(Config.parallelTicking);

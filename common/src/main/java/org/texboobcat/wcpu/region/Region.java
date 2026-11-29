@@ -47,6 +47,8 @@ public final class Region {
 
     // Cost estimate: scheduled/chunk/entity work plus block-entity work for one full tick.
     private volatile long costNanos;
+    // The same estimate averaged over about a second, so a short spike barely moves it.
+    private volatile long slowCostNanos;
 
     public Region(int id, int sectionShift) {
         this.id = id;
@@ -222,11 +224,17 @@ public final class Region {
         return this.costNanos;
     }
 
+    public long slowCostNanos() {
+        return this.slowCostNanos;
+    }
+
     public void updateCost(long entityNanos, long blockEntityNanos) {
         long observed = entityNanos + blockEntityNanos;
         // Exponential moving average: a single expensive tick should nudge the divisor, not swing
         // it, or the throttle oscillates and the region visibly stutters.
         this.costNanos = this.costNanos == 0 ? observed : (this.costNanos * 3 + observed) / 4;
+        this.slowCostNanos = this.slowCostNanos == 0 ? observed
+            : this.slowCostNanos + (observed - this.slowCostNanos) / 20;
     }
 
     @Override

@@ -295,4 +295,52 @@ class RegionThrottleTest {
         RegionThrottle.apply(regions, false, ms(500.0), FLOOR, MAX_DIVISOR, 4);
         assertEquals(1, regions.get(0).tickDivisor());
     }
+
+    // ---- the per-worker limit ----------------------------------------------------------------
+
+    private static void withLane(List<Region> regions, int lanes, double laneMillis) {
+        RegionThrottle.apply(regions, true, ms(500.0), FLOOR, MAX_DIVISOR, lanes, ms(laneMillis));
+    }
+
+    @Test
+    void aSingleRegionOverTheWorkerLimitIsSlowedEvenWhenTheServerHasTimeToSpare() {
+        List<Region> regions = regionsCosting(40.0);
+        withLane(regions, 2, 25.0);
+        assertEquals(2, regions.get(0).tickDivisor());
+        assertTrue(RegionThrottle.laneProjection(regions, 2) <= ms(25.0));
+    }
+
+    @Test
+    void regionsThatFitTheWorkersAreLeftAlone() {
+        List<Region> regions = regionsCosting(20.0, 20.0);
+        withLane(regions, 2, 25.0);
+        for (Region region : regions) {
+            assertEquals(1, region.tickDivisor());
+        }
+    }
+
+    @Test
+    void theSameRegionsOnOneWorkerAreSlowedToFitIt() {
+        List<Region> regions = regionsCosting(20.0, 20.0);
+        withLane(regions, 1, 25.0);
+        assertTrue(RegionThrottle.laneProjection(regions, 1) <= ms(25.0));
+    }
+
+    @Test
+    void aShortSpikeDoesNotMoveARegionToAnotherRate() {
+        List<Region> regions = regionsCosting(10.0);
+        regions.get(0).updateCost(ms(60.0), 0L);
+        withLane(regions, 1, 25.0);
+        assertEquals(1, regions.get(0).tickDivisor());
+    }
+
+    @Test
+    void sustainedLoadDoesMoveItOnceTheSlowAverageCatchesUp() {
+        List<Region> regions = regionsCosting(10.0);
+        for (int i = 0; i < 60; i++) {
+            regions.get(0).updateCost(ms(60.0), 0L);
+        }
+        withLane(regions, 1, 25.0);
+        assertTrue(regions.get(0).tickDivisor() > 1);
+    }
 }
