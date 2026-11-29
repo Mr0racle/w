@@ -59,6 +59,7 @@ public final class WcpuCommand {
             .then(WcpuConfigCommand.node())
             .then(WcpuConfigCommand.languageNode())
             .then(WcpuThrottleCommand.node())
+            .then(WcpuSpecialCommand.node())
             .then(Commands.literal("status")
                 .executes(ctx -> WcpuReport.status(ctx.getSource())))
             .then(Commands.literal("regions")

@@ -102,6 +102,17 @@ final class LangRu {
         Map.entry("No regions are pinned by hand.", "Вручную закреплённых регионов нет."),
         Map.entry("/wcpu throttle set <id|here> <rate>  |  /wcpu throttle clear <id|here|all>",
             "/wcpu throttle set <номер|here> <темп>  |  /wcpu throttle clear <номер|here|all>"),
+        // /wcpu special
+        Map.entry("special rules", "особые правила"), Map.entry("Special rules", "Особые правила"),
+        Map.entry("There are no special rules in this version.", "В этой версии особых правил нет."),
+        Map.entry("Changes apply after a restart. /wcpu special enable|disable <id>",
+            "Изменения применяются после перезапуска. /wcpu special enable|disable <id>"),
+        Map.entry("✘ Unknown rule '%s'.", "✘ Неизвестное правило '%s'."),
+        Map.entry("Rule %s is already %s.", "Правило %s уже %s."),
+        Map.entry("✘ Could not save the rule file: %s", "✘ Не удалось сохранить файл правил: %s"),
+        Map.entry("✔ Rule %s is now %s. Restart the server to apply it.",
+            "✔ Правило %s теперь %s. Перезапустите сервер, чтобы применить."),
+        Map.entry("on", "включено"), Map.entry("off", "выключено"),
         // phases
         Map.entry(" queued %d, replayed %d, direct %d, pending %d",
             " в очереди %d, воспроизведено %d, напрямую %d, ожидает %d"),

@@ -78,7 +78,8 @@ final class IncidentReport {
             .append(RegionTracker.foreignBlockEntityRefusals()).append('\n');
         text.append("entity reads cut short by a changing list: ")
             .append(ForeignAccessStats.raceSkips()).append('\n');
-        text.append("most refused types: ").append(ForeignAccessStats.top(5)).append("\n\n");
+        text.append("most refused types: ").append(ForeignAccessStats.top(5)).append('\n');
+        text.append("special rules on: ").append(org.texboobcat.wcpu.SpecialRules.activeIds()).append("\n\n");
         appendRegions(text);
         if (failure != null) {
             text.append("\nfailure:\n").append(stackOf(failure)).append('\n');

@@ -159,7 +159,15 @@ final class WcpuReport {
             send(source, text("  " + String.join(", ", ForeignAccessStats.top(4)), ChatFormatting.GRAY));
         }
         sendSableLine(source);
+        sendSpecialRulesLine(source);
         return regions;
+    }
+
+    private static void sendSpecialRulesLine(CommandSourceStack source) {
+        List<String> active = org.texboobcat.wcpu.SpecialRules.activeIds();
+        if (!active.isEmpty()) {
+            send(source, label("Special rules", text(String.join(", ", active), ChatFormatting.GOLD)));
+        }
     }
 
     // A single region carrying most of the work cannot be spread over workers; say so, and say
