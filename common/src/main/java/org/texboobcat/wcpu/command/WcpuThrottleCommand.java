@@ -40,6 +40,7 @@ final class WcpuThrottleCommand {
                 .then(Commands.literal("here").then(rate(true)))
                 .then(Commands.argument(REGION, IntegerArgumentType.integer(0)).then(rate(false))))
             .then(Commands.literal("clear")
+                .executes(ctx -> clear(ctx.getSource(), here(ctx.getSource())))
                 .then(Commands.literal("all").executes(ctx -> clearAll(ctx.getSource())))
                 .then(Commands.literal("here")
                     .executes(ctx -> clear(ctx.getSource(), here(ctx.getSource()))))
@@ -72,7 +73,7 @@ final class WcpuThrottleCommand {
             return fail(source, Lang.t("No such region here. Use the number from /wcpu regions, or stand in one."));
         }
         // "1/1" is full speed, which is the same as clearing the pin but kept explicit.
-        region.setForcedRung(rung == 0 ? -1 : rung);
+        pin(region, rung == 0 ? -1 : rung);
         say(source, Lang.f("✔ Region #%d is now held at %s (%.1f TPS) until cleared.", region.id(),
             label, 20.0 * shareOf(label)), ChatFormatting.GREEN);
         return 1;
@@ -84,11 +85,21 @@ final class WcpuThrottleCommand {
         return Double.parseDouble(parts[0]) / Double.parseDouble(parts[1]);
     }
 
+    // Removing a pin starts the region from full speed again, rather than leaving it to climb back
+    // rung by rung (the adaptive policy then slows it again at once if it needs to).
+    private static void pin(Region region, int rung) {
+        region.setForcedRung(rung);
+        if (rung < 0) {
+            region.setTickDivisor(1);
+            region.setRelax(-1, 0);
+        }
+    }
+
     private static int clear(CommandSourceStack source, Region region) {
         if (region == null) {
             return fail(source, Lang.t("No such region here. Use the number from /wcpu regions, or stand in one."));
         }
-        region.setForcedRung(-1);
+        pin(region, -1);
         say(source, Lang.f("✔ Region #%d is back under the adaptive policy.", region.id()), ChatFormatting.GREEN);
         return 1;
     }
@@ -98,7 +109,7 @@ final class WcpuThrottleCommand {
         for (LevelRegionIndex index : RegionTracker.indexes()) {
             for (Region region : index.regionizer().regions()) {
                 if (region.forcedRung() >= 0) {
-                    region.setForcedRung(-1);
+                    pin(region, -1);
                     cleared++;
                 }
             }
