@@ -49,7 +49,7 @@ final class WcpuThrottleCommand {
     }
 
     private static ArgumentBuilder<CommandSourceStack, ?> rate(boolean here) {
-        return Commands.argument(RATE, StringArgumentType.word())
+        return Commands.argument(RATE, StringArgumentType.greedyString())
             .suggests(WcpuThrottleCommand::suggestRates)
             .executes(ctx -> set(ctx, here));
     }
@@ -61,7 +61,7 @@ final class WcpuThrottleCommand {
 
     private static int set(CommandContext<CommandSourceStack> ctx, boolean here) {
         CommandSourceStack source = ctx.getSource();
-        String label = StringArgumentType.getString(ctx, RATE);
+        String label = StringArgumentType.getString(ctx, RATE).trim();
         int rung = RegionThrottle.parseRung(label);
         if (rung < 0) {
             return fail(source, Lang.f("Unknown rate '%s'. Use one of: %s", label,
