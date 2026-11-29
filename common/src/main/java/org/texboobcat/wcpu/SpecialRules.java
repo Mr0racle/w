@@ -31,11 +31,18 @@ public final class SpecialRules {
 
     public static final String CHAIN_CONVEYOR_ID = "create-chain-conveyor";
 
+    public static final String SABLE_COLLIDERS_ID = "sable-colliders";
+
     private static final List<Rule> RULES = List.of(
         new Rule(CHAIN_CONVEYOR_ID, "create",
             "Chain conveyors tick on their own region and hand packages and routes to a conveyor in another "
                 + "region through that conveyor's inbox, instead of all running on the main thread.",
-            List.of("ChainConveyorInboxMixin")));
+            List.of("ChainConveyorInboxMixin")),
+        new Rule(SABLE_COLLIDERS_ID, "sable",
+            "Block changes made by region workers update Sable's colliders on the main thread instead, merged "
+                + "per position and limited per tick, so workers do not call Sable's physics at the same time "
+                + "and a big build or explosion is spread over several ticks.",
+            List.of("SableBlockChangeQueueMixin", "SableBlockChangeDrainMixin")));
 
     private static final Set<String> ENABLED = ConcurrentHashMap.newKeySet();
     private static volatile Path file;

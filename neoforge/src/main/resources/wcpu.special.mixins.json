@@ -5,7 +5,9 @@
   "plugin": "org.texboobcat.wcpu.neoforge.mixin.WcpuSpecialMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "ChainConveyorInboxMixin"
+    "ChainConveyorInboxMixin",
+    "SableBlockChangeQueueMixin",
+    "SableBlockChangeDrainMixin"
   ],
   "client": [],
   "injectors": {
