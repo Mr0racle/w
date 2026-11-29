@@ -33,6 +33,8 @@ public final class BuiltInCompatibility {
         "simulated", List.of("simulated:*"),
         "create", List.of("create:chain_conveyor"));
 
+    private static final String CHAIN_CONVEYOR = "create:chain_conveyor";
+
     private BuiltInCompatibility() {
     }
 
@@ -54,7 +56,12 @@ public final class BuiltInCompatibility {
         List<String> entries = new ArrayList<>();
         for (Map.Entry<String, List<String>> rule : MAIN_THREAD_BLOCK_ENTITIES.entrySet()) {
             if (modLoaded.test(rule.getKey())) {
-                entries.addAll(rule.getValue());
+                for (String entry : rule.getValue()) {
+                    // The chain-conveyor special rule replaces this stopgap with cross-region handoff.
+                    if (!(CHAIN_CONVEYOR.equals(entry) && SpecialRules.enabled(SpecialRules.CHAIN_CONVEYOR_ID))) {
+                        entries.add(entry);
+                    }
+                }
             }
         }
         return entries;

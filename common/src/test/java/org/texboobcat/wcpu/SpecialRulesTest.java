@@ -39,7 +39,32 @@ class SpecialRulesTest {
     }
 
     @Test
-    void thereAreNoRulesYetAndTheRegistryIsEmpty() {
-        assertEquals(0, SpecialRules.all().size());
+    void aRuleIsSwitchedOnAndSurvivesReload(@TempDir Path dir) throws Exception {
+        SpecialRules.load(dir);
+        assertFalse(SpecialRules.enabled(SpecialRules.CHAIN_CONVEYOR_ID));
+        assertFalse(SpecialRules.mixinAllowed("ChainConveyorInboxMixin"));
+
+        assertTrue(SpecialRules.setEnabled(SpecialRules.CHAIN_CONVEYOR_ID, true));
+        assertFalse(SpecialRules.setEnabled(SpecialRules.CHAIN_CONVEYOR_ID, true), "already on");
+
+        SpecialRules.load(dir);
+        assertTrue(SpecialRules.enabled(SpecialRules.CHAIN_CONVEYOR_ID));
+        assertTrue(SpecialRules.mixinAllowed("ChainConveyorInboxMixin"));
+        assertEquals(java.util.List.of(SpecialRules.CHAIN_CONVEYOR_ID), SpecialRules.activeIds());
+
+        assertTrue(SpecialRules.setEnabled(SpecialRules.CHAIN_CONVEYOR_ID, false));
+        SpecialRules.load(dir);
+        assertFalse(SpecialRules.enabled(SpecialRules.CHAIN_CONVEYOR_ID));
+    }
+
+    @Test
+    void theChainConveyorStopgapGoesWhenItsRuleIsOn(@TempDir Path dir) throws Exception {
+        SpecialRules.load(dir);
+        assertTrue(BuiltInCompatibility.mainThreadBlockEntities(id -> id.equals("create"))
+            .contains("create:chain_conveyor"));
+        SpecialRules.setEnabled(SpecialRules.CHAIN_CONVEYOR_ID, true);
+        assertFalse(BuiltInCompatibility.mainThreadBlockEntities(id -> id.equals("create"))
+            .contains("create:chain_conveyor"));
+        SpecialRules.setEnabled(SpecialRules.CHAIN_CONVEYOR_ID, false);
     }
 }

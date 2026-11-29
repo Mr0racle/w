@@ -29,7 +29,13 @@ public final class SpecialRules {
     public record Rule(String id, String mod, String description, List<String> mixins) {
     }
 
-    private static final List<Rule> RULES = List.of();
+    public static final String CHAIN_CONVEYOR_ID = "create-chain-conveyor";
+
+    private static final List<Rule> RULES = List.of(
+        new Rule(CHAIN_CONVEYOR_ID, "create",
+            "Chain conveyors tick on their own region and hand packages and routes to a conveyor in another "
+                + "region through that conveyor's inbox, instead of all running on the main thread.",
+            List.of("ChainConveyorInboxMixin")));
 
     private static final Set<String> ENABLED = ConcurrentHashMap.newKeySet();
     private static volatile Path file;
