@@ -70,9 +70,9 @@ public final class LevelRegionIndex implements RegionizerListener {
     }
 
     // Values a surviving task must not reread from next tick's mutable region state.
-    public record RegionRun(Region region, int divisor, int slice) {
+    public record RegionRun(Region region, int divisor, int keep, int slice) {
         public boolean includes(int key) {
-            return this.slice < 0 || Math.floorMod(key, this.divisor) == this.slice;
+            return this.slice < 0 || Math.floorMod(key - this.slice, this.divisor) < this.keep;
         }
     }
 
@@ -410,7 +410,7 @@ public final class LevelRegionIndex implements RegionizerListener {
         int throttled = 0;
         for (Region region : regions) {
             RegionTickState state = this.states.computeIfAbsent(region.id(), RegionTickState::new);
-            if (region.tickDivisor() > 1) {
+            if (region.throttled()) {
                 throttled++;
             }
             state.markClaimed();
@@ -463,7 +463,7 @@ public final class LevelRegionIndex implements RegionizerListener {
             if (state == null || state.entityCount() == 0) {
                 continue;
             }
-            if (region.tickDivisor() > 1) {
+            if (region.throttled()) {
                 throttled++;
             }
             state.snapshot();
@@ -551,7 +551,7 @@ public final class LevelRegionIndex implements RegionizerListener {
         int throttled = 0;
         for (Region region : regions) {
             RegionTickState state = this.states.computeIfAbsent(region.id(), RegionTickState::new);
-            if (region.tickDivisor() > 1) {
+            if (region.throttled()) {
                 throttled++;
             }
             if (this.topologyBlocked.contains(region.id()) || !state.tryClaim()) {
@@ -639,10 +639,8 @@ public final class LevelRegionIndex implements RegionizerListener {
 
     private RegionRun runFor(Region region) {
         int divisor = Math.max(1, region.tickDivisor());
-        int slice = divisor <= 1
-            ? -1
-            : Math.floorMod(this.serverTick + region.phase(), divisor);
-        return new RegionRun(region, divisor, slice);
+        int slice = region.sliceOn(this.serverTick);
+        return new RegionRun(region, divisor, Math.max(1, region.keep()), slice);
     }
 
     private void tickFullRegion(RegionRun run, RegionTickState state,
@@ -661,7 +659,7 @@ public final class LevelRegionIndex implements RegionizerListener {
             drainRegionWork(region);
             long scheduledStart = System.nanoTime();
             for (ScheduledDrain drain : drains) {
-                int budget = Math.max(1, drain.fullBudget() / run.divisor());
+                int budget = Math.max(1, drain.fullBudget() * run.keep() / run.divisor());
                 drain.body().accept(budget);
             }
             region.load().time(RegionLoad.Metric.SCHEDULED, scheduledStart);
@@ -787,7 +785,7 @@ public final class LevelRegionIndex implements RegionizerListener {
             // A throttled region gets a proportionally smaller drain budget rather than being
             // skipped outright. LevelTicks leaves whatever it cannot fit queued and retries it,
             // so the region drains at a reduced steady rate instead of in bursts.
-            int budget = Math.max(1, fullBudget / Math.max(1, region.tickDivisor()));
+            int budget = Math.max(1, (int) (fullBudget / region.slowdown()));
             RegionThreadContext.enter(region, this.levelKey);
             try {
                 drainRegionWork(region);
@@ -959,11 +957,11 @@ public final class LevelRegionIndex implements RegionizerListener {
             // lastTickNanos measures only the slice that ran, so scale back up to a
             // whole-region estimate or the throttle would immediately undo itself.
             region.updateCost(
-                region.lastTickNanos() * region.tickDivisor(),
-                region.lastBlockEntityNanos() * region.tickDivisor());
+                (long) (region.lastTickNanos() * region.slowdown()),
+                (long) (region.lastBlockEntityNanos() * region.slowdown()));
             // Same moment, same divisor: fold this tick's per-phase measurements into the smoothed
             // load the planner reads.
-            region.load().endTick(RegionTracker.serverTickNanos(), region.tickDivisor());
+            region.load().endTick(RegionTracker.serverTickNanos(), region.slowdown());
         }
     }
 

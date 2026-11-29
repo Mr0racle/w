@@ -287,8 +287,8 @@ final class WcpuReport {
             .append(text(Lang.f("%d ent, %d BE", load.entityCount(), load.blockEntityCount()), ChatFormatting.WHITE))
             .append(sep())
             .append(text("T" + region.lastWorkerIndex(), ChatFormatting.DARK_AQUA));
-        if (region.tickDivisor() > 1) {
-            row.append(text(Lang.f(" throttled 1/%d", region.tickDivisor()), ChatFormatting.YELLOW));
+        if (region.throttled()) {
+            row.append(text(Lang.f(" throttled %s", region.rateLabel()), ChatFormatting.YELLOW));
         }
         boolean sameLevel = index.levelKey().equals(source.getLevel().dimension().location().toString());
         return row.withStyle(style -> {

@@ -7,17 +7,17 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 
-// Doubles the most expensive region's divisor until projected work fits the tick budget.
+// Steps the most expensive region down the rate ladder (20, 15, 10, 6.7, 5, 4, 2.5, 2, 1.25 TPS)
+// until projected work fits the tick budget.
 // Parallel projection uses max(largest region, total work / worker lanes); serial uses total work.
 // Regions below minThrottleMillis remain unthrottled to avoid reacting to measurement noise.
 //
-// A region whose whole-tick cost reaches EXTREME_NANOS is dropped to EXTREME_DIVISOR (1 TPS)
+// A region whose whole-tick cost reaches EXTREME_NANOS is dropped to the last rung (1 TPS)
 // regardless of the budget, so that one runaway area cannot hold the server hostage. It is
 // released only once its cost falls below half the threshold, so it does not flap.
 public final class RegionThrottle {
 
     static final long EXTREME_NANOS = 100_000_000L;
-    static final int EXTREME_DIVISOR = 20;
 
     private RegionThrottle() {
     }
@@ -75,32 +75,89 @@ public final class RegionThrottle {
         if (!adaptive) {
             for (Region region : regions) {
                 region.setTickDivisor(1);
+                region.setRelax(-1, 0);
             }
             return;
         }
 
         List<Region> all = new ArrayList<>(regions);
-        List<Region> candidates = resetAndFindCandidates(regions, floorNanos);
+        int[] previous = new int[all.size()];
+        for (int i = 0; i < previous.length; i++) {
+            previous[i] = rungOf(all.get(i));
+        }
+        List<Region> candidates = resetAndFindCandidates(all, previous, floorNanos);
 
         long projected = projectedTickNanos(all, lanes);
-        if (projected <= budgetNanos || candidates.isEmpty()) {
-            return;
+        if (projected > budgetNanos && !candidates.isEmpty()) {
+            // Most expensive contributor first; re-sorted each pass because stepping changes the order.
+            candidates.sort(Comparator.comparingLong(RegionThrottle::contribution).reversed());
+            throttle(all, candidates, projected, budgetNanos, maxRung(maxDivisor), lanes);
         }
-
-        // Most expensive contributor first; re-sorted each pass because doubling changes the order.
-        candidates.sort(Comparator.comparingLong(RegionThrottle::contribution).reversed());
-        throttle(all, candidates, projected, budgetNanos, maxDivisor, lanes);
+        relax(all, previous);
     }
 
-    private static List<Region> resetAndFindCandidates(Collection<Region> regions,
+    // ---- the ladder ------------------------------------------------------------------------
+    //
+    // A region runs keep of every divisor member slices per tick, so each rung is a rate of
+    // keep/divisor: 20, 15, 10, 6.7, 5, 4, 2.5, 2, 1.25 and 1 TPS. The last rung is only used by the
+    // extreme rule.
+    private static final int[] RUNG_KEEP = {1, 3, 1, 1, 1, 1, 1, 1, 1, 1};
+    private static final int[] RUNG_DIVISOR = {1, 4, 2, 3, 4, 5, 8, 10, 16, 20};
+
+    static final int EXTREME_RUNG = RUNG_DIVISOR.length - 1;
+    // A region steps back toward full speed only when its cost at the faster rate stays below this
+    // (the 50 ms tick) for RELAX_STABLE_TICKS in a row, so a region that cannot actually keep up at
+    // the faster rate is never let back in just because the estimate dipped for a moment.
+    static final long RELAX_LIMIT_NANOS = 50_000_000L;
+    static final int RELAX_STABLE_TICKS = 40;
+
+    static int rungOf(Region region) {
+        int divisor = region.tickDivisor();
+        int keep = region.keep();
+        for (int i = 0; i < RUNG_DIVISOR.length; i++) {
+            if (RUNG_DIVISOR[i] == divisor && RUNG_KEEP[i] == keep) {
+                return i;
+            }
+        }
+        // Not a ladder rate (set by hand): the first rung that is at least as slow.
+        for (int i = 0; i < RUNG_DIVISOR.length; i++) {
+            if ((double) RUNG_DIVISOR[i] / RUNG_KEEP[i] >= region.slowdown()) {
+                return i;
+            }
+        }
+        return EXTREME_RUNG;
+    }
+
+    private static void setRung(Region region, int rung) {
+        region.setRate(RUNG_KEEP[rung], RUNG_DIVISOR[rung]);
+    }
+
+    // Cost of a full tick of this region if it ran at this rung.
+    private static long costAt(Region region, int rung) {
+        return region.costNanos() * RUNG_KEEP[rung] / RUNG_DIVISOR[rung];
+    }
+
+    // The slowest rung ordinary throttling may use, from regions.maxTickDivisor.
+    static int maxRung(int maxDivisor) {
+        int rung = 0;
+        for (int i = 1; i < EXTREME_RUNG; i++) {
+            if ((double) RUNG_DIVISOR[i] / RUNG_KEEP[i] <= maxDivisor) {
+                rung = i;
+            }
+        }
+        return rung;
+    }
+
+    private static List<Region> resetAndFindCandidates(List<Region> regions, int[] previous,
                                                          long floorNanos) {
         List<Region> candidates = new ArrayList<>(regions.size());
-        for (Region region : regions) {
-            boolean wasExtreme = region.tickDivisor() >= EXTREME_DIVISOR;
-            region.setTickDivisor(1);
+        for (int i = 0; i < regions.size(); i++) {
+            Region region = regions.get(i);
+            boolean wasExtreme = previous[i] == EXTREME_RUNG;
+            setRung(region, 0);
             long cost = region.costNanos();
             if (cost >= (wasExtreme ? EXTREME_NANOS / 2 : EXTREME_NANOS)) {
-                region.setTickDivisor(EXTREME_DIVISOR);
+                setRung(region, EXTREME_RUNG);
             } else if (cost > floorNanos) {
                 candidates.add(region);
             }
@@ -109,18 +166,18 @@ public final class RegionThrottle {
     }
 
     private static void throttle(List<Region> all, List<Region> candidates, long projected,
-                                 long budgetNanos, int maxDivisor, int lanes) {
+                                 long budgetNanos, int maxRung, int lanes) {
         while (projected > budgetNanos && !candidates.isEmpty()) {
             Region worst = candidates.get(0);
-            int divisor = worst.tickDivisor();
-            if (divisor >= maxDivisor) {
+            int rung = rungOf(worst);
+            if (rung >= maxRung) {
                 candidates.remove(0);
                 continue;
             }
 
-            worst.setTickDivisor(Math.min(maxDivisor, divisor * 2));
-            // Recomputed rather than adjusted: under a makespan estimate, halving one region's
-            // cost does not reduce the projection by that amount when a different region is now
+            setRung(worst, rung + 1);
+            // Recomputed rather than adjusted: under a makespan estimate, slowing one region
+            // does not reduce the projection by that amount when a different region is now
             // the tallest lane.
             projected = projectedTickNanos(all, lanes);
 
@@ -128,9 +185,48 @@ public final class RegionThrottle {
         }
     }
 
-    // What this region adds to the cost of an average tick at its current divisor.
+    // Stepping back toward full speed is slower than stepping away from it. A region that was
+    // throttled last tick and would now run faster moves only to the fastest rung whose cost is
+    // under the 50 ms tick, and only after that has held for RELAX_STABLE_TICKS. Until then it
+    // keeps its previous rate; if no faster rung fits, it keeps being slowed.
+    private static void relax(List<Region> all, int[] previous) {
+        for (int i = 0; i < previous.length; i++) {
+            Region region = all.get(i);
+            int wanted = rungOf(region);
+            if (wanted >= previous[i]) {
+                region.setRelax(-1, 0);
+                continue;
+            }
+            int target = fastestStableRung(region, wanted, previous[i]);
+            if (target < 0) {
+                region.setRelax(-1, 0);
+                setRung(region, previous[i]);
+                continue;
+            }
+            int streak = region.relaxTarget() == target ? region.relaxStreak() + 1 : 1;
+            if (streak >= RELAX_STABLE_TICKS) {
+                setRung(region, target);
+                region.setRelax(-1, 0);
+            } else {
+                setRung(region, previous[i]);
+                region.setRelax(target, streak);
+            }
+        }
+    }
+
+    // The fastest rung in [wanted, previous) that fits under the tick limit, or -1.
+    private static int fastestStableRung(Region region, int wanted, int previous) {
+        for (int rung = wanted; rung < previous; rung++) {
+            if (costAt(region, rung) < RELAX_LIMIT_NANOS) {
+                return rung;
+            }
+        }
+        return -1;
+    }
+
+    // What this region adds to the cost of an average tick at its current rate.
     private static long contribution(Region region) {
-        return region.costNanos() / Math.max(1, region.tickDivisor());
+        return (long) (region.costNanos() / region.slowdown());
     }
 
     // How long an average tick's region work will take.

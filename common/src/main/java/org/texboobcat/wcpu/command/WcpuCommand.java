@@ -247,11 +247,11 @@ public final class WcpuCommand {
         int blockEntities = state == null ? 0 : state.blockEntityCount();
         lines.add(String.format(
             "  region#%d: %d section(s), %d entity(s) %.3f ms, %d blockentity(s) %.3f ms, "
-                + "1/%d rate (%.1f TPS), near [%d, %d], last %s",
+                + "%s rate (%.1f TPS), near [%d, %d], last %s",
             region.id(), region.sectionCount(),
             entities, region.lastTickNanos() / 1_000_000.0,
             blockEntities, region.lastBlockEntityNanos() / 1_000_000.0,
-            region.tickDivisor(), 20.0 / region.tickDivisor(),
+            region.rateLabel(), region.rateTps(),
             blockX, blockZ, region.lastThreadName()));
     }
 
@@ -415,8 +415,8 @@ public final class WcpuCommand {
                 chunk.getMinBlockX(), chunk.getMinBlockZ(), 16, y, 10, 1);
         }
         player.displayClientMessage(Component.literal(String.format(
-            "wcpu | region #%d | last worker T%d (pooled) | chunk [%d, %d] | rate 1/%d",
-            region.id(), region.lastWorkerIndex(), chunk.x, chunk.z, region.tickDivisor())), true);
+            "wcpu | region #%d | last worker T%d (pooled) | chunk [%d, %d] | rate %s",
+            region.id(), region.lastWorkerIndex(), chunk.x, chunk.z, region.rateLabel())), true);
     }
 
     private static RegionVisualizationPayload visualizationSnapshot(LevelRegionIndex index,
@@ -425,7 +425,7 @@ public final class WcpuCommand {
         List<RegionVisualizationPayload.Cell> cells = new ArrayList<>();
         for (Region region : index.regionizer().regions()) {
             int worker = region.lastWorkerIndex();
-            int divisor = region.tickDivisor();
+            int divisor = region.displayDivisor();
             float millis = (region.lastTickNanos() + region.lastBlockEntityNanos()) / 1_000_000.0F;
             for (it.unimi.dsi.fastutil.longs.LongIterator iterator = region.sections().iterator();
                  iterator.hasNext(); ) {

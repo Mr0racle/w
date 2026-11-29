@@ -33,6 +33,11 @@ public final class Region {
     // in slow motion while every other region keeps its full rate. Set by RegionThrottle
     // from measured cost, once per level tick, before any subsystem runs.
     private volatile int tickDivisor = 1;
+    // A throttled region runs keep of every tickDivisor member slices on each tick: rate keep/tickDivisor.
+    private volatile int keep = 1;
+    // Relaxation bookkeeping, owned by RegionThrottle (main thread only).
+    private int relaxTarget = -1;
+    private int relaxStreak;
 
     // Offset within the divisor cycle, so throttled regions do not all land on the same tick.
     //
@@ -93,7 +98,7 @@ public final class Region {
     public void recordTick(long nanos) {
         this.lastTickNanos = nanos;
         this.load.add(RegionLoad.Metric.TICK, nanos);
-        if (this.heavy.observe(System.nanoTime(), nanos * this.tickDivisor())) {
+        if (this.heavy.observe(System.nanoTime(), (long) (nanos * this.slowdown()))) {
             HeavyRegionLog.report(this, this.heavy.averageMillis());
         }
     }
@@ -133,17 +138,62 @@ public final class Region {
 
     // ---- throttling ---------------------------------------------------------------------------
 
+    // Denominator of the tick rate: the region runs keep/tickDivisor of its members per tick.
     public int tickDivisor() {
         return this.tickDivisor;
     }
 
+    public int keep() {
+        return this.keep;
+    }
+
+    public boolean throttled() {
+        return this.keep < this.tickDivisor;
+    }
+
+    // How many times slower than normal the region's members advance (1.0 = unthrottled).
+    public double slowdown() {
+        return (double) this.tickDivisor / Math.max(1, this.keep);
+    }
+
+    // Whole-number slowdown for displays that only understand "1/N".
+    public int displayDivisor() {
+        return Math.max(1, (int) Math.ceil(slowdown()));
+    }
+
+    public String rateLabel() {
+        return this.keep + "/" + this.tickDivisor;
+    }
+
+    public double rateTps() {
+        return 20.0 * this.keep / this.tickDivisor;
+    }
+
     public void setTickDivisor(int divisor) {
-        if (divisor != this.tickDivisor) {
+        setRate(1, divisor);
+    }
+
+    public void setRate(int keepSlices, int divisor) {
+        if (divisor != this.tickDivisor || keepSlices != this.keep) {
+            this.keep = keepSlices;
             this.tickDivisor = divisor;
             // Re-derive the phase from the id so regions with the same divisor spread across the
             // cycle deterministically, rather than all firing on the same tick.
             this.phase = divisor <= 1 ? 0 : Math.floorMod(this.id * 2654435761L, divisor);
         }
+    }
+
+    public int relaxTarget() {
+        return this.relaxTarget;
+    }
+
+    public int relaxStreak() {
+        return this.relaxStreak;
+    }
+
+    public void setRelax(int target, int streak) {
+        this.relaxTarget = target;
+        this.relaxStreak = streak;
     }
 
     // Which slice of this region's work runs on this tick.
@@ -155,12 +205,12 @@ public final class Region {
     //
     // Returns the slice index, or -1 when the region is unthrottled and everything runs
     public int sliceOn(long serverTick) {
-        return this.tickDivisor <= 1 ? -1 : Math.floorMod(serverTick + this.phase, this.tickDivisor);
+        return !throttled() ? -1 : Math.floorMod(serverTick + this.phase, this.tickDivisor);
     }
 
     // Whether a member with this stable key belongs to the slice running on this tick.
     public boolean memberInSlice(int memberKey, int slice) {
-        return slice < 0 || Math.floorMod(memberKey, this.tickDivisor) == slice;
+        return slice < 0 || Math.floorMod(memberKey - slice, this.tickDivisor) < this.keep;
     }
 
     public int phase() {

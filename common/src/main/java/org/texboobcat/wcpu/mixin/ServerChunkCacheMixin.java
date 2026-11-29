@@ -429,7 +429,7 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
         for (Region region : index.regionizer().regions()) {
             int slice = region.sliceOn(index.serverTick());
             LevelRegionIndex.RegionRun run = new LevelRegionIndex.RegionRun(region,
-                Math.max(1, region.tickDivisor()), slice);
+                Math.max(1, region.tickDivisor()), Math.max(1, region.keep()), slice);
             wcpu$tickChunkList(regional.getOrDefault(region.id(), List.of()), run, spawnState,
                 eligibleChunks, inhabitedDelta, true, randomTickSpeed, periodicSpawnTick,
                 spawnMobs);

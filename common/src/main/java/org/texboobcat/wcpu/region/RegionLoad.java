@@ -95,8 +95,8 @@ public final class RegionLoad {
      * @param divisor       tick divisor the region ran with; a throttled region only ran a
      *                      1/divisor slice, so times are scaled back up to a whole-region estimate
      */
-    public void endTick(long tickWallNanos, int divisor) {
-        int scale = Math.max(1, divisor);
+    public void endTick(long tickWallNanos, double slowdown) {
+        double scale = Math.max(1.0, slowdown);
         double[] sample = new double[N];
         for (int i = 0; i < TIME_METRICS; i++) {
             sample[i] = (double) this.raw.getAndSet(i, 0L) * scale;

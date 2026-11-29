@@ -96,9 +96,9 @@ final class IncidentReport {
             for (Region region : regions.subList(0, Math.min(MAX_REGIONS, regions.size()))) {
                 RegionTickState state = index.stateFor(region);
                 text.append(String.format(Locale.ROOT,
-                    "  #%d  %.1f ms  up to %d chunk(s)  divisor %d  last thread %s%s%n",
+                    "  #%d  %.1f ms  up to %d chunk(s)  rate %s  last thread %s%s%n",
                     region.id(), region.lastTickNanos() / 1_000_000.0, region.chunkSpan(),
-                    region.tickDivisor(), region.lastThreadName(),
+                    region.rateLabel(), region.lastThreadName(),
                     state != null && state.isInFlight() ? "  RUNNING NOW" : ""));
             }
         }

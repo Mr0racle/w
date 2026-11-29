@@ -147,9 +147,8 @@ final class WcpuVerboseReport {
         int shift = index.regionizer().sectionShift();
         int blockX = RegionSectionPos.x(anySection) << (shift + 4);
         int blockZ = RegionSectionPos.z(anySection) << (shift + 4);
-        int divisor = region.tickDivisor();
-        MutableComponent rate = text(Lang.f("rate 1/%d (%.1f TPS)", divisor, 20.0 / divisor),
-            divisor > 1 ? ChatFormatting.YELLOW : ChatFormatting.GREEN);
+        MutableComponent rate = text(Lang.f("rate %s (%.1f TPS)", region.rateLabel(), region.rateTps()),
+            region.throttled() ? ChatFormatting.YELLOW : ChatFormatting.GREEN);
         return text("    ", ChatFormatting.DARK_GRAY)
             .append(text(Lang.f("%d section(s)", region.sectionCount()), ChatFormatting.GRAY))
             .append(WcpuReport.sep())

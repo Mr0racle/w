@@ -218,7 +218,7 @@ class RegionThrottleTest {
     }
 
     @Test
-    void anExtremeRegionIsReleasedOnlyBelowHalfTheLimit() {
+    void anExtremeRegionIsReleasedOnlyBelowHalfTheLimitAndAfterItHeldSteady() {
         List<Region> regions = regionsCosting(120.0);
         RegionThrottle.apply(regions, true, ms(500.0), FLOOR, MAX_DIVISOR, 4);
         assertEquals(20, regions.get(0).tickDivisor());
@@ -232,8 +232,61 @@ class RegionThrottleTest {
         for (int i = 0; i < 20; i++) {
             regions.get(0).updateCost(ms(10.0), 0L);
         }
-        RegionThrottle.apply(regions, true, ms(500.0), FLOOR, MAX_DIVISOR, 4);
+        applyTimes(regions, RegionThrottle.RELAX_STABLE_TICKS - 1);
+        assertEquals(20, regions.get(0).tickDivisor(), "must hold until the cost has been low long enough");
+        applyTimes(regions, 1);
         assertEquals(1, regions.get(0).tickDivisor());
+    }
+
+    private static void applyTimes(List<Region> regions, int times) {
+        for (int i = 0; i < times; i++) {
+            RegionThrottle.apply(regions, true, ms(500.0), FLOOR, MAX_DIVISOR, 4);
+        }
+    }
+
+    @Test
+    void thereIsARungBetweenTwentyAndTenTps() {
+        List<Region> regions = regionsCosting(30.0);
+        throttle(regions, 1);
+        assertEquals(3, regions.get(0).keep());
+        assertEquals(4, regions.get(0).tickDivisor());
+        assertEquals(15.0, regions.get(0).rateTps());
+    }
+
+    @Test
+    void aRungThatKeepsThreeOfFourSlicesRunsThreeOfFourMembersEveryTick() {
+        Region region = new Region(1, 2);
+        region.setRate(3, 4);
+        for (int tick = 0; tick < 8; tick++) {
+            int slice = region.sliceOn(tick);
+            int running = 0;
+            for (int key = 0; key < 4; key++) {
+                if (region.memberInSlice(key, slice)) {
+                    running++;
+                }
+            }
+            assertEquals(3, running);
+        }
+    }
+
+    @Test
+    void aRegionStepsBackOnlyAfterItsFasterCostHeldBelowTheTickLimit() {
+        List<Region> regions = regionsCosting(30.0);
+        regions.get(0).setTickDivisor(2);
+        applyTimes(regions, RegionThrottle.RELAX_STABLE_TICKS - 1);
+        assertEquals(2, regions.get(0).tickDivisor());
+        applyTimes(regions, 1);
+        assertEquals(1, regions.get(0).tickDivisor());
+    }
+
+    @Test
+    void aRegionThatWouldExceedTheTickLimitAtTheFasterRateStaysSlowed() {
+        // 80 ms per full tick: at 1/2 it costs 40 ms, at full rate 80 ms. Even with budget to spare
+        // it must not be let back into full speed.
+        List<Region> regions = regionsCosting(80.0);
+        regions.get(0).setTickDivisor(2);
+        applyTimes(regions, 200);
+        assertEquals(2, regions.get(0).tickDivisor());
     }
 
     @Test

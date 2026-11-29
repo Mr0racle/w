@@ -67,7 +67,7 @@ public final class HeavyRegionLog {
         }
         String line = LocalDateTime.now().withNano(0) + " level=" + level + " region=#" + region.id()
             + " avgTickMs=" + String.format(java.util.Locale.ROOT, "%.1f", averageMillis)
-            + " chunks=" + region.chunkSpan() + " tickDivisor=" + region.tickDivisor()
+            + " chunks=" + region.chunkSpan() + " rate=" + region.rateLabel()
             + " thread=" + region.lastThreadName()
             + " entities=" + region.load().entityCount()
             + " blockEntities=" + region.load().blockEntityCount()
