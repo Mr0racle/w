@@ -9,6 +9,7 @@
     "PersistentEntityCallbackMixin",
     "RedstoneLinkNetworkMixin",
     "KineticSourceCheckMixin",
+    "KineticNetworkPresenceMixin",
     "ChainConnectionCheckMixin"
   ],
   "client": [],
