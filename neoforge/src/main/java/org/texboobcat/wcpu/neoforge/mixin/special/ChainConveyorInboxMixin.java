@@ -14,6 +14,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -43,9 +44,35 @@ public abstract class ChainConveyorInboxMixin implements ChainInbox {
     @Unique
     private final Queue<Runnable> wcpu$inbox = new ConcurrentLinkedQueue<>();
 
+    @Shadow
+    public ChainConveyorRoutingTable routingTable;
+
+    @Shadow
+    public abstract boolean addLoopingPackage(ChainConveyorPackage box);
+
+    @Shadow
+    public abstract boolean addTravellingPackage(ChainConveyorPackage box, BlockPos connection);
+
     @Override
     public void wcpu$enqueue(Runnable work) {
         this.wcpu$inbox.add(work);
+    }
+
+    @Override
+    public boolean wcpu$addLooping(ChainConveyorPackage box) {
+        return addLoopingPackage(box);
+    }
+
+    @Override
+    public boolean wcpu$addTravelling(ChainConveyorPackage box, BlockPos connection) {
+        return addTravellingPackage(box, connection);
+    }
+
+    @Override
+    public void wcpu$advertiseFrom(List<ChainConveyorRoutingTable.RoutingTableEntry> copy, BlockPos connection) {
+        ChainConveyorRoutingTable snapshot = new ChainConveyorRoutingTable();
+        snapshot.entriesByDistance.addAll(copy);
+        snapshot.advertiseTo(connection, this.routingTable);
     }
 
     @Unique
@@ -89,7 +116,8 @@ public abstract class ChainConveyorInboxMixin implements ChainInbox {
     private boolean wcpu$handOffLooping(ChainConveyorBlockEntity target, ChainConveyorPackage box,
                                         Operation<Boolean> original) {
         if (wcpu$otherRegion(target)) {
-            ((ChainInbox) target).wcpu$enqueue(() -> target.addLoopingPackage(box));
+            ChainInbox inbox = (ChainInbox) (Object) target;
+            inbox.wcpu$enqueue(() -> inbox.wcpu$addLooping(box));
             return true;
         }
         return original.call(target, box);
@@ -102,7 +130,8 @@ public abstract class ChainConveyorInboxMixin implements ChainInbox {
     private boolean wcpu$handOffTravelling(ChainConveyorBlockEntity target, ChainConveyorPackage box,
                                            BlockPos connection, Operation<Boolean> original) {
         if (wcpu$otherRegion(target)) {
-            ((ChainInbox) target).wcpu$enqueue(() -> target.addTravellingPackage(box, connection));
+            ChainInbox inbox = (ChainInbox) (Object) target;
+            inbox.wcpu$enqueue(() -> inbox.wcpu$addTravelling(box, connection));
             return true;
         }
         return original.call(target, box, connection);
@@ -120,21 +149,17 @@ public abstract class ChainConveyorInboxMixin implements ChainInbox {
         BlockPos targetPos = self.getBlockPos().offset(connection);
         BlockEntity found = ForeignBlockEntities.inOtherRegion(self.getLevel(), targetPos)
             ? ForeignBlockEntities.peek(self.getLevel(), targetPos) : null;
-        if (!(found instanceof ChainConveyorBlockEntity target)) {
+        if (!(found instanceof ChainInbox target)) {
             original.call(mine, connection, theirs);
             return;
         }
         List<ChainConveyorRoutingTable.RoutingTableEntry> copy = new ArrayList<>(mine.entriesByDistance);
-        ((ChainInbox) target).wcpu$enqueue(() -> {
-            ChainConveyorRoutingTable snapshot = new ChainConveyorRoutingTable();
-            snapshot.entriesByDistance.addAll(copy);
-            snapshot.advertiseTo(connection, target.routingTable);
-        });
+        target.wcpu$enqueue(() -> target.wcpu$advertiseFrom(copy, connection));
     }
 
     @Unique
     private boolean wcpu$otherRegion(ChainConveyorBlockEntity target) {
         BlockEntity self = (BlockEntity) (Object) this;
-        return ForeignBlockEntities.inOtherRegion(self.getLevel(), target.getBlockPos());
+        return ForeignBlockEntities.inOtherRegion(self.getLevel(), ((BlockEntity) (Object) target).getBlockPos());
     }
 }
