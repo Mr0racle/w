@@ -53,6 +53,10 @@ public final class HeavyRegionLog {
         }
     }
 
+    private static String millis(double nanos) {
+        return String.format(java.util.Locale.ROOT, "%.1f", nanos / 1_000_000.0);
+    }
+
     static void report(Region region, double averageMillis) {
         String level = "?";
         for (LevelRegionIndex index : RegionTracker.indexes()) {
@@ -65,6 +69,11 @@ public final class HeavyRegionLog {
             + " avgTickMs=" + String.format(java.util.Locale.ROOT, "%.1f", averageMillis)
             + " chunks=" + region.chunkSpan() + " tickDivisor=" + region.tickDivisor()
             + " thread=" + region.lastThreadName()
+            + " entities=" + region.load().entityCount()
+            + " blockEntities=" + region.load().blockEntityCount()
+            + " entityMs=" + millis(region.load().average(RegionLoad.Metric.ENTITY))
+            + " blockEntityMs=" + millis(region.load().average(RegionLoad.Metric.BLOCK_ENTITY))
+            + " scheduledMs=" + millis(region.load().average(RegionLoad.Metric.SCHEDULED))
             + " (over " + THRESHOLD_NANOS / 1_000_000L + " ms for " + SUSTAINED_NANOS / 1_000_000_000L
             + " s)\n";
         try {
