@@ -20,12 +20,11 @@ import org.texboobcat.wcpu.region.RegionTracker;
 // Sable steps one physics scene for the whole dimension and has no way to slow one body. A sub-level
 // belongs to the region it is in at the moment (by its position in the world), and a region that
 // wcpu has slowed down (throttle ladder, /wcpu throttle set) advances at keep/divisor of normal
-// speed. So the physics timestep of the dimension is scaled to the rate of the fastest region that
-// has a sub-level in it: with every sub-level in a region at 1/4 the bodies move in smooth slow
-// motion at a quarter of the speed. Skipping whole steps would save more but makes the motion
-// jump once per divisor ticks. To save work the number of substeps is lowered with the rate (never
-// below one), so a region at 1/2 or slower costs at least half the substeps. A sub-level outside every
-// region (nobody near it) counts as full speed.
+// speed. The physics of the dimension follows the fastest region that has a sub-level in it: the
+// number of substeps of a tick is lowered with that rate (never below one). Sable divides the tick by
+// the number of substeps, so each substep gets longer and the bodies keep their real speed and move
+// smoothly; only the steps are coarser. Skipping whole steps would save more but makes the motion
+// jump once per divisor ticks. A sub-level outside every region (nobody near it) counts as full speed.
 public final class SableRegionPhysics {
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -41,7 +40,6 @@ public final class SableRegionPhysics {
     private static java.lang.reflect.Field substeps;
     private static Object activeConfig;
     private static int originalSubsteps;
-    private static double scale = 1.0;
 
     private SableRegionPhysics() {
     }
@@ -52,7 +50,6 @@ public final class SableRegionPhysics {
      */
     public static void begin(ServerLevel level, Object physicsSystem) {
         restore();
-        scale = 1.0;
         if (broken) {
             return;
         }
@@ -64,14 +61,12 @@ public final class SableRegionPhysics {
             }
             double rate = fastestRate(index, subLevels);
             if (rate < 1.0) {
-                scale = rate;
                 reduceSubsteps(physicsSystem, rate);
                 SLOWED.incrementAndGet();
             }
         } catch (Throwable failure) {
             broken = true;
-            scale = 1.0;
-            restore();
+                restore();
             LOGGER.warn("wcpu: sable-regions could not read Sable's physics and is now off", failure);
         }
     }
@@ -79,16 +74,9 @@ public final class SableRegionPhysics {
     /** End of the tick's physics: puts Sable's own substep count back. */
     public static void end() {
         restore();
-        scale = 1.0;
     }
 
-    /** How much of a normal tick of time the physics of this tick covers (1.0 = normal). */
-    public static double timeScale() {
-        return scale;
-    }
-
-    // Substeps follow the rate, so each one stays about as long as a normal one: at 1/2 of the speed
-    // with 2 substeps there is 1 substep of the usual length; never fewer than one.
+    // Substeps follow the rate: with 2 substeps a region at 1/2 or slower gets 1, never fewer than one.
     private static void reduceSubsteps(Object physicsSystem, double rate) throws ReflectiveOperationException {
         if (getConfig == null) {
             getConfig = physicsSystem.getClass().getMethod("getConfig");
