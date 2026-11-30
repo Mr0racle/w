@@ -113,32 +113,41 @@ public final class SableSubLevelIndex {
             return null;
         }
         try {
-            int x0 = cell((double) minX.invoke(bounds), -MARGIN);
-            int x1 = cell((double) maxX.invoke(bounds), MARGIN);
-            int z0 = cell((double) minZ.invoke(bounds), -MARGIN);
-            int z1 = cell((double) maxZ.invoke(bounds), MARGIN);
-            if ((long) (x1 - x0 + 1) * (z1 - z0 + 1) > MAX_CELLS) {
-                return null;
-            }
-            List<Object> found = new ArrayList<>(4);
-            for (Object subLevel : this.oversized) {
-                addIfIntersecting(found, subLevel, bounds);
-            }
-            for (int x = x0; x <= x1; x++) {
-                for (int z = z0; z <= z1; z++) {
-                    List<Object> inCell = this.cells.get(key(x, z));
-                    if (inCell != null) {
-                        for (Object subLevel : inCell) {
-                            addIfIntersecting(found, subLevel, bounds);
-                        }
-                    }
-                }
-            }
-            return found;
+            return collect(bounds);
         } catch (Throwable failure) {
             broken = true;
             LOGGER.warn("wcpu: sable-index could not query Sable's sub-levels and is now off", failure);
             return null;
+        }
+    }
+
+    private List<Object> collect(Object bounds) throws ReflectiveOperationException {
+        int x0 = cell((double) minX.invoke(bounds), -MARGIN);
+        int x1 = cell((double) maxX.invoke(bounds), MARGIN);
+        int z0 = cell((double) minZ.invoke(bounds), -MARGIN);
+        int z1 = cell((double) maxZ.invoke(bounds), MARGIN);
+        if ((long) (x1 - x0 + 1) * (z1 - z0 + 1) > MAX_CELLS) {
+            return null;
+        }
+        List<Object> found = new ArrayList<>(4);
+        for (Object subLevel : this.oversized) {
+            addIfIntersecting(found, subLevel, bounds);
+        }
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                addCell(found, this.cells.get(key(x, z)), bounds);
+            }
+        }
+        return found;
+    }
+
+    private static void addCell(List<Object> found, List<Object> inCell, Object bounds)
+        throws ReflectiveOperationException {
+        if (inCell == null) {
+            return;
+        }
+        for (Object subLevel : inCell) {
+            addIfIntersecting(found, subLevel, bounds);
         }
     }
 
