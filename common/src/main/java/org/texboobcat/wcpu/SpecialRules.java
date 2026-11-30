@@ -33,6 +33,7 @@ public final class SpecialRules {
 
     public static final String SABLE_COLLIDERS_ID = "sable-colliders";
     public static final String SABLE_REGIONS_ID = "sable-regions";
+    public static final String SABLE_INDEX_ID = "sable-index";
 
     private static final List<Rule> RULES = List.of(
         new Rule(CHAIN_CONVEYOR_ID, "create",
@@ -48,7 +49,12 @@ public final class SpecialRules {
             "Sable's physics follows the regions its sub-levels are in: when every sub-level is in a "
                 + "slowed region, a tick uses fewer physics substeps (each one longer), so it costs less "
                 + "and the bodies keep their speed.",
-            List.of("SableRegionPhysicsMixin")));
+            List.of("SableRegionPhysicsMixin")),
+        new Rule(SABLE_INDEX_ID, "sable",
+            "Entity queries ask Sable which sub-levels intersect a box by testing every sub-level; this keeps "
+                + "a grid of them, rebuilt after each tick, so the query only looks at the sub-levels near the "
+                + "box. The answer is the same, and it matters with hundreds of small sub-levels.",
+            List.of("SableSubLevelIndexMixin")));
 
     private static final Set<String> ENABLED = ConcurrentHashMap.newKeySet();
     private static volatile Path file;
