@@ -32,6 +32,7 @@ public final class SpecialRules {
     public static final String CHAIN_CONVEYOR_ID = "create-chain-conveyor";
 
     public static final String SABLE_COLLIDERS_ID = "sable-colliders";
+    public static final String SABLE_REGIONS_ID = "sable-regions";
 
     private static final List<Rule> RULES = List.of(
         new Rule(CHAIN_CONVEYOR_ID, "create",
@@ -42,7 +43,12 @@ public final class SpecialRules {
             "Block changes made by region workers update Sable's colliders on the main thread instead, merged "
                 + "per position and limited per tick, so workers do not call Sable's physics at the same time "
                 + "and a big build or explosion is spread over several ticks.",
-            List.of("SableBlockChangeQueueMixin", "SableBlockChangeDrainMixin")));
+            List.of("SableBlockChangeQueueMixin", "SableBlockChangeDrainMixin")),
+        new Rule(SABLE_REGIONS_ID, "sable",
+            "Sable's physics step follows the regions its sub-levels are in: a step is skipped when every "
+                + "sub-level is in a region that is slowed down and not running on that tick, so the "
+                + "bodies move slower together with their region.",
+            List.of("SableRegionPhysicsMixin")));
 
     private static final Set<String> ENABLED = ConcurrentHashMap.newKeySet();
     private static volatile Path file;
