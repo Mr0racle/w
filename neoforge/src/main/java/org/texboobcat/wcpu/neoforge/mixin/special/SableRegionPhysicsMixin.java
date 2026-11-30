@@ -5,13 +5,13 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.Constant;
+import org.spongepowered.asm.mixin.injection.ModifyConstant;
 import org.texboobcat.wcpu.SableRegionPhysics;
 
-// Special rule "sable-regions": the physics step runs at the pace of the regions the sub-levels are
-// in. See SableRegionPhysics.
+// Special rule "sable-regions": the physics timestep follows the pace of the regions the
+// sub-levels are in. See SableRegionPhysics. Sable computes the substep as 1.0 / 20.0 / substeps,
+// which the compiler folds into the constant 0.05.
 @Pseudo
 @Mixin(targets = "dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem", priority = 100)
 public abstract class SableRegionPhysicsMixin {
@@ -20,10 +20,8 @@ public abstract class SableRegionPhysicsMixin {
     @Final
     private ServerLevel level;
 
-    @Inject(method = "tick", at = @At("HEAD"), cancellable = true, require = 0)
-    private void wcpu$followRegions(CallbackInfo ci) {
-        if (SableRegionPhysics.skipStep(this.level)) {
-            ci.cancel();
-        }
+    @ModifyConstant(method = "tickPipelinePhysics", constant = @Constant(doubleValue = 0.05), require = 0)
+    private double wcpu$scaleTime(double normal) {
+        return normal * SableRegionPhysics.timeScale(this.level);
     }
 }

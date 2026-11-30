@@ -45,9 +45,9 @@ public final class SpecialRules {
                 + "and a big build or explosion is spread over several ticks.",
             List.of("SableBlockChangeQueueMixin", "SableBlockChangeDrainMixin")),
         new Rule(SABLE_REGIONS_ID, "sable",
-            "Sable's physics step follows the regions its sub-levels are in: a step is skipped when every "
-                + "sub-level is in a region that is slowed down and not running on that tick, so the "
-                + "bodies move slower together with their region.",
+            "Sable's physics time follows the regions its sub-levels are in: when every sub-level is in "
+                + "a slowed region, the bodies move in smooth slow motion at the pace of the fastest of "
+                + "those regions.",
             List.of("SableRegionPhysicsMixin")));
 
     private static final Set<String> ENABLED = ConcurrentHashMap.newKeySet();
