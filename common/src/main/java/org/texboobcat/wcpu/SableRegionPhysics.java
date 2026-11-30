@@ -23,7 +23,9 @@ import org.texboobcat.wcpu.region.RegionTracker;
 // speed. So the physics timestep of the dimension is scaled to the rate of the fastest region that
 // has a sub-level in it: with every sub-level in a region at 1/4 the bodies move in smooth slow
 // motion at a quarter of the speed. Skipping whole steps would save more but makes the motion
-// jump once per divisor ticks. A sub-level outside every region (nobody near it) counts as full speed.
+// jump once per divisor ticks. To save work the number of substeps is lowered with the rate (never
+// below one), so a region at 1/2 or slower costs at least half the substeps. A sub-level outside every
+// region (nobody near it) counts as full speed.
 public final class SableRegionPhysics {
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -35,33 +37,83 @@ public final class SableRegionPhysics {
     private static Method allSubLevels;
     private static Method logicalPose;
     private static Method position;
+    private static Method getConfig;
+    private static java.lang.reflect.Field substeps;
+    private static Object activeConfig;
+    private static int originalSubsteps;
+    private static double scale = 1.0;
 
     private SableRegionPhysics() {
     }
 
     /**
-     * Main thread, once per physics substep. How fast time runs for the physics of this dimension, 1.0
-     * for normal speed: the rate of the fastest region that has a sub-level in it.
+     * Main thread, start of a tick's physics. Works out the pace of the regions the sub-levels are in and
+     * sets the number of substeps for this tick to match, so a slowed region also costs fewer substeps.
      */
-    public static double timeScale(ServerLevel level) {
+    public static void begin(ServerLevel level, Object physicsSystem) {
+        restore();
+        scale = 1.0;
         if (broken) {
-            return 1.0;
+            return;
         }
         try {
             LevelRegionIndex index = RegionTracker.index(level);
             List<?> subLevels = index == null ? null : subLevels(level);
             if (subLevels == null || subLevels.isEmpty()) {
-                return 1.0;
+                return;
             }
-            double scale = fastestRate(index, subLevels);
-            if (scale < 1.0) {
+            double rate = fastestRate(index, subLevels);
+            if (rate < 1.0) {
+                scale = rate;
+                reduceSubsteps(physicsSystem, rate);
                 SLOWED.incrementAndGet();
             }
-            return scale;
         } catch (Throwable failure) {
             broken = true;
-            LOGGER.warn("wcpu: sable-regions could not read Sable's sub-levels and is now off", failure);
-            return 1.0;
+            scale = 1.0;
+            restore();
+            LOGGER.warn("wcpu: sable-regions could not read Sable's physics and is now off", failure);
+        }
+    }
+
+    /** End of the tick's physics: puts Sable's own substep count back. */
+    public static void end() {
+        restore();
+        scale = 1.0;
+    }
+
+    /** How much of a normal tick of time the physics of this tick covers (1.0 = normal). */
+    public static double timeScale() {
+        return scale;
+    }
+
+    // Substeps follow the rate, so each one stays about as long as a normal one: at 1/2 of the speed
+    // with 2 substeps there is 1 substep of the usual length; never fewer than one.
+    private static void reduceSubsteps(Object physicsSystem, double rate) throws ReflectiveOperationException {
+        if (getConfig == null) {
+            getConfig = physicsSystem.getClass().getMethod("getConfig");
+        }
+        Object config = getConfig.invoke(physicsSystem);
+        if (substeps == null) {
+            substeps = config.getClass().getField("substepsPerTick");
+        }
+        int normal = substeps.getInt(config);
+        int reduced = Math.max(1, Math.min(normal, (int) Math.round(normal * rate)));
+        if (reduced != normal) {
+            substeps.setInt(config, reduced);
+            activeConfig = config;
+            originalSubsteps = normal;
+        }
+    }
+
+    private static void restore() {
+        if (activeConfig != null) {
+            try {
+                substeps.setInt(activeConfig, originalSubsteps);
+            } catch (IllegalAccessException impossible) {
+                LOGGER.warn("wcpu: sable-regions could not restore Sable's substep count", impossible);
+            }
+            activeConfig = null;
         }
     }
 
