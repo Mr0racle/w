@@ -32,7 +32,6 @@ public final class SpecialRules {
     public static final String CHAIN_CONVEYOR_ID = "create-chain-conveyor";
 
     public static final String SABLE_COLLIDERS_ID = "sable-colliders";
-    public static final String SABLE_REGIONS_ID = "sable-regions";
     public static final String SABLE_INDEX_ID = "sable-index";
 
     private static final List<Rule> RULES = List.of(
@@ -45,11 +44,6 @@ public final class SpecialRules {
                 + "per position and limited per tick, so workers do not call Sable's physics at the same time "
                 + "and a big build or explosion is spread over several ticks.",
             List.of("SableBlockChangeQueueMixin", "SableBlockChangeDrainMixin")),
-        new Rule(SABLE_REGIONS_ID, "sable",
-            "Sable's physics follows the regions its sub-levels are in: when every sub-level is in a "
-                + "slowed region, a tick uses fewer physics substeps (each one longer), so it costs less "
-                + "and the bodies keep their speed.",
-            List.of("SableRegionPhysicsMixin")),
         new Rule(SABLE_INDEX_ID, "sable",
             "Entity queries ask Sable which sub-levels intersect a box by testing every sub-level; this keeps "
                 + "a grid of them, rebuilt after each tick, so the query only looks at the sub-levels near the "
