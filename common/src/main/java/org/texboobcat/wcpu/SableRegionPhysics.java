@@ -47,25 +47,9 @@ public final class SableRegionPhysics {
         }
         try {
             LevelRegionIndex index = RegionTracker.index(level);
-            if (index == null) {
+            List<?> subLevels = index == null ? null : subLevels(level);
+            if (subLevels == null || subLevels.isEmpty() || anyRuns(index, subLevels)) {
                 return false;
-            }
-            List<?> subLevels = subLevels(level);
-            if (subLevels == null || subLevels.isEmpty()) {
-                return false;
-            }
-            long tick = index.serverTick();
-            for (Object subLevel : subLevels) {
-                Vector3dc at = (Vector3dc) position.invoke(logicalPose.invoke(subLevel));
-                Region region = index.regionForChunk(new ChunkPos(
-                    Math.floorDiv((int) Math.floor(at.x()), 16), Math.floorDiv((int) Math.floor(at.z()), 16)));
-                if (region == null) {
-                    return false;
-                }
-                int slice = region.sliceOn(tick);
-                if (slice < 0 || slice < region.keep()) {
-                    return false;
-                }
             }
             SKIPPED.incrementAndGet();
             return true;
@@ -74,6 +58,24 @@ public final class SableRegionPhysics {
             LOGGER.warn("wcpu: sable-regions could not read Sable's sub-levels and is now off", failure);
             return false;
         }
+    }
+
+    // True if some sub-level is in a region that runs on this tick, or in no region at all.
+    private static boolean anyRuns(LevelRegionIndex index, List<?> subLevels) throws Throwable {
+        long tick = index.serverTick();
+        for (Object subLevel : subLevels) {
+            Vector3dc at = (Vector3dc) position.invoke(logicalPose.invoke(subLevel));
+            Region region = index.regionForChunk(new ChunkPos(
+                Math.floorDiv((int) Math.floor(at.x()), 16), Math.floorDiv((int) Math.floor(at.z()), 16)));
+            if (region == null) {
+                return true;
+            }
+            int slice = region.sliceOn(tick);
+            if (slice < 0 || slice < region.keep()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<?> subLevels(ServerLevel level) throws Throwable {
