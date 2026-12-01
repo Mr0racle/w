@@ -106,8 +106,8 @@ public final class LevelRegionIndex implements RegionizerListener {
     // that level's regions. Main thread only.
     private final LoadBalancePlanner planner = new LoadBalancePlanner();
 
-    // region-split special rule: cuts a heavy region in two. Null until the rule is on.
-    private RegionSplitController splitController;
+    // region-split special rule: idle unless the rule is on.
+    private final RegionSplitHost split = new RegionSplitHost(this);
     // Region id -> ids of the regions it touches across a cut. Empty while there are no cuts.
     private volatile Int2ObjectMap<it.unimi.dsi.fastutil.ints.IntSet> siblingIds =
         it.unimi.dsi.fastutil.ints.Int2ObjectMaps.emptyMap();
@@ -887,7 +887,7 @@ public final class LevelRegionIndex implements RegionizerListener {
         boolean verifyNow = shouldVerify(initialVerify);
         prepareVerification(verifyNow, initialVerify);
         applyPendingTopology();
-        tickSplit();
+        this.split.tick();
 
         this.blockEvents.reconcile();
 
@@ -935,27 +935,13 @@ public final class LevelRegionIndex implements RegionizerListener {
 
     // ---- region-split ---------------------------------------------------------------------
 
-    private void tickSplit() {
-        if (!org.texboobcat.wcpu.SpecialRules.enabled(org.texboobcat.wcpu.SpecialRules.REGION_SPLIT_ID)) {
-            return;
-        }
-        if (this.splitController == null) {
-            this.splitController = new RegionSplitController(new RegionSplitHost(this), new SplitPlanner());
-        }
-        this.splitController.tick();
-    }
-
     public RegionSplitController splitController() {
-        return this.splitController;
+        return this.split.controller();
     }
 
     // Whether the chunk belongs to a region that touches mine across a cut. Safe from workers.
     public boolean isSiblingChunk(Region mine, long chunkPos) {
         return RegionSplitSupport.isSibling(this.siblingIds, this.regionizer, mine, chunkPos);
-    }
-
-    long splitServerTick() {
-        return this.serverTick;
     }
 
     Long2LongMap splitSectionCosts(Region region) {
@@ -977,12 +963,8 @@ public final class LevelRegionIndex implements RegionizerListener {
                 this.topologyVersion++;
                 rehomeOrphans();
                 this.topologyBlocked.clear();
-                refreshSiblings();
+                this.siblingIds = RegionSplitSupport.siblingMap(this.regionizer);
             });
-    }
-
-    private void refreshSiblings() {
-        this.siblingIds = RegionSplitSupport.siblingMap(this.regionizer);
     }
 
     private void applyPendingTopology() {
@@ -998,9 +980,7 @@ public final class LevelRegionIndex implements RegionizerListener {
                     this.regionizer.update();
                     this.topologyVersion++;
                     rehomeOrphans();
-                    if (this.regionizer.hasCuts()) {
-                        refreshSiblings();
-                    }
+                    this.siblingIds = RegionSplitSupport.siblingMap(this.regionizer);
                     this.topologyBlocked.clear();
                     this.lastUpdateNanos = System.nanoTime() - start;
                 });

@@ -7,13 +7,30 @@ final class RegionSplitHost implements RegionSplitController.Host {
 
     private final LevelRegionIndex index;
 
+    private RegionSplitController controller;
+
     RegionSplitHost(LevelRegionIndex index) {
         this.index = index;
     }
 
+    // Once per level tick, on the main thread. Does nothing unless the rule is on.
+    void tick() {
+        if (!org.texboobcat.wcpu.SpecialRules.enabled(org.texboobcat.wcpu.SpecialRules.REGION_SPLIT_ID)) {
+            return;
+        }
+        if (this.controller == null) {
+            this.controller = new RegionSplitController(this, new SplitPlanner());
+        }
+        this.controller.tick();
+    }
+
+    RegionSplitController controller() {
+        return this.controller;
+    }
+
     @Override
     public long serverTick() {
-        return this.index.splitServerTick();
+        return this.index.serverTick();
     }
 
     @Override
