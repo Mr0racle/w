@@ -16,6 +16,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RegionOwnershipSnapshotTest {
 
     @Test
+    void publisherReportsCaptureCostAndSectionCount() {
+        StateListener listener = new StateListener();
+        Regionizer regionizer = new Regionizer(2, 2, listener);
+        regionizer.queueAddChunk(0, 0);
+        regionizer.update();
+
+        RegionOwnershipPublisher publisher = new RegionOwnershipPublisher();
+        publisher.publish(7L, regionizer, listener.states, "test");
+
+        assertEquals(7L, publisher.snapshot().version());
+        assertEquals(1, publisher.lastSectionCount());
+        assertEquals(1L, publisher.successfulPublications());
+        assertEquals(0L, publisher.failedPublications());
+        assertTrue(publisher.lastBuildNanos() >= 0L);
+        assertTrue(publisher.peakBuildNanos() >= publisher.lastBuildNanos());
+    }
+
+    @Test
     void previousSnapshotRemainsStableAfterRegionsMerge() {
         StateListener listener = new StateListener();
         Regionizer regionizer = new Regionizer(2, 2, listener);

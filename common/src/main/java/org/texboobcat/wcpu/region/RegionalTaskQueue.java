@@ -1,6 +1,7 @@
 package org.texboobcat.wcpu.region;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
 import org.texboobcat.wcpu.guard.RegionThreadContext;
 
 import javax.annotation.Nullable;
@@ -9,7 +10,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.function.Function;
+import java.util.concurrent.atomic.AtomicReference;
 
 final class RegionalTaskQueue {
 
@@ -27,7 +28,7 @@ final class RegionalTaskQueue {
     }
 
     // Returns how many tasks this call ran, which is the region's queue load for the tick.
-    int drain(@Nullable Region current, Function<BlockPos, Region> ownerAt) {
+    int drain(@Nullable Region current, AtomicReference<RegionOwnershipSnapshot> topology) {
         int remaining = this.pending.size();
         int ran = 0;
         while (remaining-- > 0) {
@@ -35,9 +36,11 @@ final class RegionalTaskQueue {
             if (task == null) {
                 return ran;
             }
-            Region owner = ownerAt.apply(task.pos());
-            if ((current == null && owner == null)
-                || (current != null && owner != null && current.id() == owner.id())) {
+            RegionOwnershipSnapshot.Owner owner = topology.get().ownerForChunk(
+                ChunkPos.asLong(task.pos().getX() >> 4, task.pos().getZ() >> 4));
+            Integer ownerId = owner == null ? null : owner.regionId();
+            if ((current == null && ownerId == null)
+                || (current != null && ownerId != null && current.id() == ownerId)) {
                 task.work().run();
                 ran++;
             } else {
@@ -48,16 +51,16 @@ final class RegionalTaskQueue {
     }
 
     void dispatch(Collection<Region> regions, String levelKey,
-                  Function<BlockPos, Region> ownerAt, boolean parallel) {
+                  AtomicReference<RegionOwnershipSnapshot> topology, boolean parallel) {
         if (this.pending.isEmpty()) {
             return;
         }
         List<Runnable> tasks = new ArrayList<>(regions.size());
         for (Region region : regions) {
             tasks.add(() -> {
-                RegionThreadContext.enter(region, levelKey);
+                RegionThreadContext.enter(region, levelKey, topology);
                 try {
-                    drain(region, ownerAt);
+                    drain(region, topology);
                 } finally {
                     RegionThreadContext.exit();
                 }
@@ -68,6 +71,6 @@ final class RegionalTaskQueue {
         } else {
             tasks.forEach(Runnable::run);
         }
-        drain(null, ownerAt);
+        drain(null, topology);
     }
 }

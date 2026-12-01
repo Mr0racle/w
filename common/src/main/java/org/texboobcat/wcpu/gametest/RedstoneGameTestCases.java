@@ -92,7 +92,7 @@ public final class RedstoneGameTestCases {
             RegionThreadContext.exit();
             // A new FULL container starts unowned even when the index already owns its cell.
             ticks.addContainer(new ChunkPos(pos), chunkTicks);
-            RegionThreadContext.enter(binding.region(), binding.levelKey());
+            RegionThreadContext.enter(binding.region(), binding.levelKey(), binding.topology());
             helper.assertTrue(!RedstoneUpdates.canRun(level, pos, 0), "preflight cache survived task rebinding");
         });
         ticks.reconcile(RegionTracker.index(level));
@@ -392,7 +392,7 @@ public final class RedstoneGameTestCases {
         LevelRegionIndex index = RegionTracker.index(level);
         var region = index.regionForChunk(new ChunkPos(pos));
         if (region == null) throw new IllegalStateException("redstone fixture has no region owner");
-        RegionThreadContext.enter(region, index.levelKey());
+        RegionThreadContext.enter(region, index.levelKey(), index.ownershipSnapshotReference());
         try { action.run(); } finally { RegionThreadContext.exit(); }
     }
 

@@ -207,6 +207,26 @@ public final class LevelRegionIndex implements RegionizerListener {
         return this.peakVerifyNanos;
     }
 
+    public long ownershipSnapshotLastBuildNanos() {
+        return this.ownership.lastBuildNanos();
+    }
+
+    public long ownershipSnapshotPeakBuildNanos() {
+        return this.ownership.peakBuildNanos();
+    }
+
+    public int ownershipSnapshotSectionCount() {
+        return this.ownership.lastSectionCount();
+    }
+
+    public long ownershipSnapshotPublications() {
+        return this.ownership.successfulPublications();
+    }
+
+    public long ownershipSnapshotFailures() {
+        return this.ownership.failedPublications();
+    }
+
     public long discrepancies() {
         return this.discrepancies;
     }
@@ -310,8 +330,7 @@ public final class LevelRegionIndex implements RegionizerListener {
             && RegionTracker.parallelAllowed()
             && RegionWorkers.isRunning();
         this.regionWork.dispatch(this.regionizer.regions(), this.levelKey,
-            pos -> this.regionizer.regionForChunk(pos.getX() >> 4, pos.getZ() >> 4),
-            canParallelise);
+            this.ownership.reference(), canParallelise);
         List<RegionTickState> ordered = new ArrayList<>(this.states.size());
         int throttled = snapshotEntityStates(ordered);
         this.lastSkippedRegions = 0;
@@ -525,8 +544,7 @@ public final class LevelRegionIndex implements RegionizerListener {
     }
 
     private void drainRegionWork(@Nullable Region region) {
-        int drained = this.regionWork.drain(region, pos -> this.regionizer.regionForChunk(
-            pos.getX() >> 4, pos.getZ() >> 4));
+        int drained = this.regionWork.drain(region, this.ownership.reference());
         RegionLoad.addQueued(region, drained);
     }
 
@@ -746,7 +764,7 @@ public final class LevelRegionIndex implements RegionizerListener {
     }
 
     public boolean ownsChunk(long chunkPos) {
-        return this.regionizer.regionForChunkLong(chunkPos) != null;
+        return this.ownership.snapshot().ownerForChunk(chunkPos) != null;
     }
 
     // One region's entity phase, timed, with the thread bound to the region for the guard.
@@ -1008,13 +1026,16 @@ public final class LevelRegionIndex implements RegionizerListener {
     // region-owned state; it waits for one region only, so a slow region stalls the operations
     // that target it and nothing else.
     public void leaseCell(long cell) {
-        ForeignAccessStats.awaitOwner(this.regionizer.regionForSection(cell), this.states);
+        RegionOwnershipSnapshot.Owner owner = this.ownership.snapshot().ownerForSection(cell);
+        if (owner != null) {
+            owner.state().awaitIdle();
+        }
     }
 
     /** Waits for the region owning a cell, but only so long; returns false if it kept running. */
     public boolean leaseCell(long cell, long timeoutNanos) {
-        return ForeignAccessStats.awaitOwner(this.regionizer.regionForSection(cell), this.states,
-            timeoutNanos);
+        RegionOwnershipSnapshot.Owner owner = this.ownership.snapshot().ownerForSection(cell);
+        return owner == null || owner.state().awaitIdle(timeoutNanos);
     }
 
     public void leaseChunk(long chunkPos) {
@@ -1041,8 +1062,8 @@ public final class LevelRegionIndex implements RegionizerListener {
     }
 
     public boolean chunkIdle(long chunkPos) {
-        Region region = this.regionizer.regionForChunkLong(chunkPos);
-        return region == null || regionIdle(region.id());
+        RegionOwnershipSnapshot.Owner owner = this.ownership.snapshot().ownerForChunk(chunkPos);
+        return owner == null || !owner.state().isInFlight();
     }
 
     public void awaitAllRegions() {

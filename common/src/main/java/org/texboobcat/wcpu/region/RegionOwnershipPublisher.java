@@ -20,6 +20,12 @@ public final class RegionOwnershipPublisher {
     private final AtomicReference<RegionOwnershipSnapshot> current =
         new AtomicReference<>(RegionOwnershipSnapshot.empty());
 
+    private volatile long lastBuildNanos;
+    private volatile long peakBuildNanos;
+    private volatile long successfulPublications;
+    private volatile long failedPublications;
+    private volatile int lastSectionCount;
+
     public RegionOwnershipSnapshot snapshot() {
         return this.current.get();
     }
@@ -32,17 +38,53 @@ public final class RegionOwnershipPublisher {
         return this.current;
     }
 
+    /** Duration of the most recent snapshot capture attempt, whether it succeeded or failed. */
+    public long lastBuildNanos() {
+        return this.lastBuildNanos;
+    }
+
+    public long peakBuildNanos() {
+        return this.peakBuildNanos;
+    }
+
+    public long successfulPublications() {
+        return this.successfulPublications;
+    }
+
+    public long failedPublications() {
+        return this.failedPublications;
+    }
+
+    /** Number of sections in the most recently published snapshot. */
+    public int lastSectionCount() {
+        return this.lastSectionCount;
+    }
+
+    private void recordBuildTime(long startedAt) {
+        long elapsed = System.nanoTime() - startedAt;
+        this.lastBuildNanos = elapsed;
+        if (elapsed > this.peakBuildNanos) {
+            this.peakBuildNanos = elapsed;
+        }
+    }
+
     /**
      * Builds before swapping. On an invariant failure, keeps the previous snapshot, disables
      * parallel ticking for the session, and waits for already-dispatched tasks to drain.
      */
     public void publish(long version, Regionizer regionizer,
                         Int2ObjectMap<RegionTickState> states, String levelKey) {
+        long startedAt = System.nanoTime();
         try {
             RegionOwnershipSnapshot next = RegionOwnershipSnapshot.capture(
                 version, regionizer, states);
             this.current.set(next);
+            this.recordBuildTime(startedAt);
+            this.lastSectionCount = next.sectionCount();
+            this.successfulPublications++;
         } catch (RuntimeException failure) {
+            this.recordBuildTime(startedAt);
+            this.failedPublications++;
             LOGGER.error("[{}] could not publish topology snapshot for version {}; "
                     + "keeping the previous snapshot and falling back to serial ticking",
                 levelKey, version, failure);
