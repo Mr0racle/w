@@ -24,6 +24,7 @@ import org.texboobcat.wcpu.region.MainThreadBoundaries;
 import org.texboobcat.wcpu.region.RedstoneUpdates;
 import org.texboobcat.wcpu.region.RegionalLevelTicks;
 import org.texboobcat.wcpu.region.DeferredMainThreadWork;
+import org.texboobcat.wcpu.region.Region;
 import org.texboobcat.wcpu.region.RegionTracker;
 import org.texboobcat.wcpu.region.RegionWorkers;
 
@@ -113,10 +114,13 @@ public final class RedstoneGameTestCases {
                 "an idle local torch queued main-thread work");
             var boundary = MainThreadBoundaries.Boundary.CHUNK_PLAYER_BROADCASTS;
             var packets = MainThreadBoundaries.snapshot(boundary);
+            LevelRegionIndex index = RegionTracker.index(level);
+            Region firstRegion = regionFor(index, first);
+            Region secondRegion = regionFor(index, second);
             CountDownLatch ready = new CountDownLatch(2);
             RegionWorkers.runAllAndWait(List.of(
-                () -> inRegion(level, first, () -> burnOut(helper, level, first, ready)),
-                () -> inRegion(level, second, () -> burnOut(helper, level, second, ready))));
+                () -> inRegion(index, firstRegion, () -> burnOut(helper, level, first, ready)),
+                () -> inRegion(index, secondRegion, () -> burnOut(helper, level, second, ready))));
             helper.assertTrue(MainThreadBoundaries.snapshot(boundary).queued() == packets.queued() + 2,
                 "torch burnout packets escaped their main-thread boundary");
             RegionTracker.quiesceAndDrain();
@@ -212,10 +216,12 @@ public final class RedstoneGameTestCases {
                 "waiting for redstone region owners");
         }).thenExecute(() -> {
             long misses = RegionTracker.unavailableChunks();
+            LevelRegionIndex index = RegionTracker.index(level);
+            Region serialRegion = regionFor(index, serial);
             for (int cycle = 0; cycle < 4; cycle++) {
                 for (boolean powered : new boolean[]{true, false}) {
                     RegionTracker.quiesceAndDrain();
-                    inRegion(level, serial, () -> drive(level, serial, powered));
+                    inRegion(index, serialRegion, () -> drive(level, serial, powered));
                     worker(level, parallel, () -> drive(level, parallel, powered));
                     RegionTracker.quiesceAndDrain();
                     finishPiston(level, serial);
@@ -360,10 +366,13 @@ public final class RedstoneGameTestCases {
         level.setBlock(serial, Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
         level.setBlock(parallel, Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
         RegionTracker.quiesceAndDrain();
+        LevelRegionIndex index = RegionTracker.index(level);
+        Region serialRegion = regionFor(index, serial);
+        Region parallelRegion = regionFor(index, parallel);
         CountDownLatch ready = new CountDownLatch(2);
         AtomicBoolean done = new AtomicBoolean();
         AtomicInteger samples = new AtomicInteger();
-        RegionWorkers.runAllAndWait(List.of(() -> inRegion(level, parallel, () -> {
+        RegionWorkers.runAllAndWait(List.of(() -> inRegion(index, parallelRegion, () -> {
             await(ready);
             try {
                 for (int i = 0; i < 4000; i++) {
@@ -372,7 +381,7 @@ public final class RedstoneGameTestCases {
             } finally {
                 done.set(true);
             }
-        }), () -> inRegion(level, serial, () -> {
+        }), () -> inRegion(index, serialRegion, () -> {
             await(ready);
             do {
                 helper.assertTrue(level.getBlockState(serial.east()).getSignal(level, serial.east(), Direction.UP) == 15,
@@ -385,13 +394,19 @@ public final class RedstoneGameTestCases {
 
     private static void worker(ServerLevel level, BlockPos pos, Runnable action) {
         RegionTracker.quiesceAndDrain();
-        RegionWorkers.runAllAndWait(List.of(() -> inRegion(level, pos, action), () -> { }));
+        LevelRegionIndex index = RegionTracker.index(level);
+        Region region = regionFor(index, pos);
+        RegionWorkers.runAllAndWait(List.of(() -> inRegion(index, region, action), () -> { }));
     }
 
-    private static void inRegion(ServerLevel level, BlockPos pos, Runnable action) {
-        LevelRegionIndex index = RegionTracker.index(level);
-        var region = index.regionForChunk(new ChunkPos(pos));
+    // Resolve the live Region on the server thread before dispatch; workers only bind the result.
+    private static Region regionFor(LevelRegionIndex index, BlockPos pos) {
+        Region region = index.regionForChunk(new ChunkPos(pos));
         if (region == null) throw new IllegalStateException("redstone fixture has no region owner");
+        return region;
+    }
+
+    private static void inRegion(LevelRegionIndex index, Region region, Runnable action) {
         RegionThreadContext.enter(region, index.levelKey(), index.ownershipSnapshotReference());
         try { action.run(); } finally { RegionThreadContext.exit(); }
     }

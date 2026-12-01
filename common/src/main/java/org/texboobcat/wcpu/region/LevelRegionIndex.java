@@ -1467,7 +1467,10 @@ public final class LevelRegionIndex implements RegionizerListener {
         }
     }
 
-    // Which region owns a chunk, or null if the chunk is not entity-ticking.
+    /**
+     * Main-thread topology lookup for orchestration code. Worker-side ownership decisions must
+     * use {@link #ownershipSnapshot()} instead of reading the live Regionizer.
+     */
     @Nullable
     public Region regionForChunk(ChunkPos pos) {
         return this.regionizer.regionForChunkLong(pos.toLong());
