@@ -6,14 +6,16 @@ import it.unimi.dsi.fastutil.longs.Long2LongMap;
 public final class RegionSplitHost implements RegionSplitController.Host {
 
     private final LevelRegionIndex index;
+    private final java.util.function.IntFunction<RegionTickState> states;
 
     private RegionSplitController controller;
     // Region id -> ids of the regions it touches across a cut. Empty while there are no cuts.
     private volatile it.unimi.dsi.fastutil.ints.Int2ObjectMap<it.unimi.dsi.fastutil.ints.IntSet> siblings =
         it.unimi.dsi.fastutil.ints.Int2ObjectMaps.emptyMap();
 
-    RegionSplitHost(LevelRegionIndex index) {
+    RegionSplitHost(LevelRegionIndex index, java.util.function.IntFunction<RegionTickState> states) {
         this.index = index;
+        this.states = states;
     }
 
     // Once per level tick, on the main thread. Does nothing unless the rule is on.
@@ -54,16 +56,14 @@ public final class RegionSplitHost implements RegionSplitController.Host {
     @Override
     public Long2LongMap sectionCosts(Region region) {
         return RegionSplitSupport.sectionCosts(this.index.level(), this.index.regionizer(), region,
-            this.index.splitState(region.id()));
+            this.states.apply(region.id()));
     }
 
     @Override
     public void atBarrier(Runnable action) {
         MainThreadBoundaries.measure(MainThreadBoundaries.Boundary.TOPOLOGY_BARRIER,
             MainThreadBoundaries.globalSource(this.index.levelKey()), () -> {
-                this.index.quiesceForSplit();
-                action.run();
-                this.index.topologyChangedBySplit();
+                this.index.runAtSplitBarrier(action);
                 refreshSiblings();
             });
     }

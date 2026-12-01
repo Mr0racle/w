@@ -2,7 +2,6 @@ package org.texboobcat.wcpu.region;
 
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -107,7 +106,7 @@ public final class LevelRegionIndex implements RegionizerListener {
     private final LoadBalancePlanner planner = new LoadBalancePlanner();
 
     // region-split special rule: idle unless the rule is on.
-    private final RegionSplitHost split = new RegionSplitHost(this);
+    public final RegionSplitHost split = new RegionSplitHost(this, this.states::get);
 
     // Resolved lazily: the level is not fully built when this index is created.
     private net.minecraft.world.level.entity.LevelCallback<Entity> levelCallbacks;
@@ -932,23 +931,14 @@ public final class LevelRegionIndex implements RegionizerListener {
 
     // ---- region-split ---------------------------------------------------------------------
 
-    public RegionSplitHost split() {
-        return this.split;
-    }
-
-    RegionTickState splitState(int regionId) {
-        return this.states.get(regionId);
-    }
-
-    // Every region idle and every handed-off callback replayed, before a cut or an uncut.
-    void quiesceForSplit() {
+    // Runs a cut or an uncut with every region idle and every handed-off callback replayed, then
+    // rebuilds what depends on the topology.
+    void runAtSplitBarrier(Runnable action) {
         RegionWorkers.awaitIdle();
         awaitAllRegions();
         drainDeferredCallbacks();
         DeferredMainThreadWork.drain();
-    }
-
-    void topologyChangedBySplit() {
+        action.run();
         this.topologyVersion++;
         rehomeOrphans();
         this.topologyBlocked.clear();
