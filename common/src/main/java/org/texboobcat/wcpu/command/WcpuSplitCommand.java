@@ -49,7 +49,7 @@ final class WcpuSplitCommand {
         }
         int cuts = 0;
         for (LevelRegionIndex index : RegionTracker.indexes()) {
-            RegionSplitController controller = index.splitController();
+            RegionSplitController controller = index.split().controller();
             if (controller == null) {
                 continue;
             }
@@ -104,7 +104,7 @@ final class WcpuSplitCommand {
         }
         int touched = 0;
         for (LevelRegionIndex index : RegionTracker.indexes()) {
-            RegionSplitController controller = index.splitController();
+            RegionSplitController controller = index.split().controller();
             if (controller != null) {
                 controller.setPaused(off);
                 touched++;

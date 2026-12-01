@@ -108,9 +108,6 @@ public final class LevelRegionIndex implements RegionizerListener {
 
     // region-split special rule: idle unless the rule is on.
     private final RegionSplitHost split = new RegionSplitHost(this);
-    // Region id -> ids of the regions it touches across a cut. Empty while there are no cuts.
-    private volatile Int2ObjectMap<it.unimi.dsi.fastutil.ints.IntSet> siblingIds =
-        it.unimi.dsi.fastutil.ints.Int2ObjectMaps.emptyMap();
 
     // Resolved lazily: the level is not fully built when this index is created.
     private net.minecraft.world.level.entity.LevelCallback<Entity> levelCallbacks;
@@ -935,36 +932,26 @@ public final class LevelRegionIndex implements RegionizerListener {
 
     // ---- region-split ---------------------------------------------------------------------
 
-    public RegionSplitController splitController() {
-        return this.split.controller();
+    public RegionSplitHost split() {
+        return this.split;
     }
 
-    // Whether the chunk belongs to a region that touches mine across a cut. Safe from workers.
-    public boolean isSiblingChunk(Region mine, long chunkPos) {
-        return RegionSplitSupport.isSibling(this.siblingIds, this.regionizer, mine, chunkPos);
+    RegionTickState splitState(int regionId) {
+        return this.states.get(regionId);
     }
 
-    Long2LongMap splitSectionCosts(Region region) {
-        return RegionSplitSupport.sectionCosts(this.level, this.regionizer, region,
-            this.states.get(region.id()));
+    // Every region idle and every handed-off callback replayed, before a cut or an uncut.
+    void quiesceForSplit() {
+        RegionWorkers.awaitIdle();
+        awaitAllRegions();
+        drainDeferredCallbacks();
+        DeferredMainThreadWork.drain();
     }
 
-    // Runs action with every region idle, then rebuilds what depends on the topology.
-    void splitBarrier(Runnable action) {
-        MainThreadBoundaries.measure(MainThreadBoundaries.Boundary.TOPOLOGY_BARRIER,
-            MainThreadBoundaries.globalSource(this.levelKey), () -> {
-                if (RegionWorkers.anyTaskInFlight()) {
-                    RegionWorkers.awaitIdle();
-                }
-                awaitAllRegions();
-                drainDeferredCallbacks();
-                DeferredMainThreadWork.drain();
-                action.run();
-                this.topologyVersion++;
-                rehomeOrphans();
-                this.topologyBlocked.clear();
-                this.siblingIds = RegionSplitSupport.siblingMap(this.regionizer);
-            });
+    void topologyChangedBySplit() {
+        this.topologyVersion++;
+        rehomeOrphans();
+        this.topologyBlocked.clear();
     }
 
     private void applyPendingTopology() {
@@ -980,7 +967,7 @@ public final class LevelRegionIndex implements RegionizerListener {
                     this.regionizer.update();
                     this.topologyVersion++;
                     rehomeOrphans();
-                    this.siblingIds = RegionSplitSupport.siblingMap(this.regionizer);
+                    this.split.refreshSiblings();
                     this.topologyBlocked.clear();
                     this.lastUpdateNanos = System.nanoTime() - start;
                 });

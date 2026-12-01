@@ -3,11 +3,14 @@ package org.texboobcat.wcpu.region;
 import it.unimi.dsi.fastutil.longs.Long2LongMap;
 
 // The level-side view the split controller works against; see RegionSplitController.Host.
-final class RegionSplitHost implements RegionSplitController.Host {
+public final class RegionSplitHost implements RegionSplitController.Host {
 
     private final LevelRegionIndex index;
 
     private RegionSplitController controller;
+    // Region id -> ids of the regions it touches across a cut. Empty while there are no cuts.
+    private volatile it.unimi.dsi.fastutil.ints.Int2ObjectMap<it.unimi.dsi.fastutil.ints.IntSet> siblings =
+        it.unimi.dsi.fastutil.ints.Int2ObjectMaps.emptyMap();
 
     RegionSplitHost(LevelRegionIndex index) {
         this.index = index;
@@ -24,7 +27,7 @@ final class RegionSplitHost implements RegionSplitController.Host {
         this.controller.tick();
     }
 
-    RegionSplitController controller() {
+    public RegionSplitController controller() {
         return this.controller;
     }
 
@@ -50,11 +53,27 @@ final class RegionSplitHost implements RegionSplitController.Host {
 
     @Override
     public Long2LongMap sectionCosts(Region region) {
-        return this.index.splitSectionCosts(region);
+        return RegionSplitSupport.sectionCosts(this.index.level(), this.index.regionizer(), region,
+            this.index.splitState(region.id()));
     }
 
     @Override
     public void atBarrier(Runnable action) {
-        this.index.splitBarrier(action);
+        MainThreadBoundaries.measure(MainThreadBoundaries.Boundary.TOPOLOGY_BARRIER,
+            MainThreadBoundaries.globalSource(this.index.levelKey()), () -> {
+                this.index.quiesceForSplit();
+                action.run();
+                this.index.topologyChangedBySplit();
+                refreshSiblings();
+            });
+    }
+
+    void refreshSiblings() {
+        this.siblings = RegionSplitSupport.siblingMap(this.index.regionizer());
+    }
+
+    // Whether the chunk belongs to a region that touches mine across a cut. Safe from workers.
+    public boolean isSibling(Region mine, long chunkPos) {
+        return RegionSplitSupport.isSibling(this.siblings, this.index.regionizer(), mine, chunkPos);
     }
 }

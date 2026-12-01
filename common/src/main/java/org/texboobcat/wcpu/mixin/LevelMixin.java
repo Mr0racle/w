@@ -257,7 +257,7 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
         }
         LevelRegionIndex index = RegionTracker.index(level);
         Region mine = org.texboobcat.wcpu.guard.RegionThreadContext.current();
-        if (index == null || mine == null || !index.isSiblingChunk(mine,
+        if (index == null || mine == null || !index.split().isSibling(mine,
                 net.minecraft.world.level.ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4))) {
             return;
         }
