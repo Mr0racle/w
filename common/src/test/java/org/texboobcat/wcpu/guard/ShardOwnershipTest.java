@@ -1,12 +1,17 @@
 package org.texboobcat.wcpu.guard;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.texboobcat.wcpu.region.Region;
+import org.texboobcat.wcpu.region.RegionOwnershipSnapshot;
 import org.texboobcat.wcpu.region.RegionSectionPos;
+import org.texboobcat.wcpu.region.RegionTickState;
 import org.texboobcat.wcpu.region.Regionizer;
 import org.texboobcat.wcpu.region.RegionizerListener;
+
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -34,11 +39,28 @@ class ShardOwnershipTest {
     }
 
     // A region owning the single cell containing chunk (0, 0), i.e. cell [0, 0].
-    private static Region regionOwningOriginCell() {
+    private record Fixture(Region region, RegionOwnershipSnapshot snapshot) {
+    }
+
+    private static Fixture regionOwningOriginCell() {
         Regionizer regionizer = new Regionizer(2, 2, RegionizerListener.NOOP);
         regionizer.queueAddChunk(0, 0);
         regionizer.update();
-        return regionizer.regionForChunk(0, 0);
+        Region region = regionizer.regionForChunk(0, 0);
+        Int2ObjectOpenHashMap<RegionTickState> states = new Int2ObjectOpenHashMap<>();
+        states.put(region.id(), new RegionTickState(region.id()));
+        return new Fixture(region, RegionOwnershipSnapshot.capture(1L, regionizer, states));
+    }
+
+    private static Region enterOrigin() {
+        Fixture fixture = regionOwningOriginCell();
+        bind(fixture);
+        return fixture.region();
+    }
+
+    private static void bind(Fixture fixture) {
+        RegionThreadContext.enter(fixture.region(), "minecraft:overworld",
+            new AtomicReference<>(fixture.snapshot()));
     }
 
     private static long cell(int x, int z) {
@@ -53,8 +75,7 @@ class ShardOwnershipTest {
 
     @Test
     void aRegionMayWriteItsOwnCell() {
-        Region region = regionOwningOriginCell();
-        RegionThreadContext.enter(region, "minecraft:overworld");
+        Region region = enterOrigin();
 
         assertTrue(Ownership.checkRegionCell(cell(0, 0), log, false));
         assertEquals(0L, log.total());
@@ -64,8 +85,7 @@ class ShardOwnershipTest {
     void aRegionMayWriteOneCellBeyondItsOwn() {
         // An entity the region ticks can step across a cell boundary, and the write lands in the
         // neighboring shard. All eight neighbors are legitimate.
-        Region region = regionOwningOriginCell();
-        RegionThreadContext.enter(region, "minecraft:overworld");
+        Region region = enterOrigin();
 
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
@@ -80,8 +100,7 @@ class ShardOwnershipTest {
     void aRegionMayNotWriteTwoCellsBeyondItsOwn() {
         // Two cells out is past anything one tick of movement can reach, so it means the
         // separation argument has failed somewhere.
-        Region region = regionOwningOriginCell();
-        RegionThreadContext.enter(region, "minecraft:overworld");
+        Region region = enterOrigin();
 
         assertFalse(Ownership.checkRegionCell(cell(2, 0), log, false));
         assertFalse(Ownership.checkRegionCell(cell(0, -2), log, false));
@@ -91,8 +110,7 @@ class ShardOwnershipTest {
 
     @Test
     void strictModeThrowsInsteadOfLogging() {
-        Region region = regionOwningOriginCell();
-        RegionThreadContext.enter(region, "minecraft:overworld");
+        Region region = enterOrigin();
 
         assertThrows(RegionViolationException.class,
             () -> Ownership.checkRegionCell(cell(9, 9), log, true));
@@ -101,8 +119,7 @@ class ShardOwnershipTest {
 
     @Test
     void violationNamesTheCellAndTheRegion() {
-        Region region = regionOwningOriginCell();
-        RegionThreadContext.enter(region, "minecraft:overworld");
+        Region region = enterOrigin();
 
         Ownership.checkRegionCell(cell(5, -7), log, false);
 
@@ -117,8 +134,7 @@ class ShardOwnershipTest {
 
     @Test
     void repeatedViolationsFromOneSiteCollapse() {
-        Region region = regionOwningOriginCell();
-        RegionThreadContext.enter(region, "minecraft:overworld");
+        Region region = enterOrigin();
 
         for (int i = 0; i < 5; i++) {
             Ownership.checkRegionCell(cell(20, 20), log, false);

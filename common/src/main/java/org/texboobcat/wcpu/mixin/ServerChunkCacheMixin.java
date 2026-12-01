@@ -38,6 +38,7 @@ import org.texboobcat.wcpu.region.MainThreadBoundaries;
 import org.texboobcat.wcpu.region.ParallelNaturalSpawner;
 import org.texboobcat.wcpu.region.PhaseStats;
 import org.texboobcat.wcpu.region.Region;
+import org.texboobcat.wcpu.region.RegionOwnershipSnapshot;
 import org.texboobcat.wcpu.region.RegionTracker;
 import org.texboobcat.wcpu.region.RegionWorkers;
 
@@ -48,6 +49,7 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
 
@@ -338,17 +340,18 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
             if (chunks.isEmpty()) {
                 continue;
             }
-            tasks.add(wcpu$spawnTask(region, index.levelKey(), chunks, spawnState,
-                parallelState, periodicSpawnTick, failures));
+            tasks.add(wcpu$spawnTask(region, index.levelKey(), index.ownershipSnapshotReference(),
+                chunks, spawnState, parallelState, periodicSpawnTick, failures));
         }
     }
 
     @Unique
-    private Runnable wcpu$spawnTask(Region region, String levelKey, List<LevelChunk> chunks,
+    private Runnable wcpu$spawnTask(Region region, String levelKey,
+            AtomicReference<RegionOwnershipSnapshot> ownershipSnapshot, List<LevelChunk> chunks,
             NaturalSpawner.SpawnState spawnState, ParallelNaturalSpawner.State parallelState,
             boolean periodicSpawnTick, Queue<Throwable> failures) {
         return () -> {
-            RegionThreadContext.enter(region, levelKey);
+            RegionThreadContext.enter(region, levelKey, ownershipSnapshot);
             try {
                 for (LevelChunk chunk : chunks) {
                     wcpu$spawnForChunkParallel(chunk, spawnState, parallelState,

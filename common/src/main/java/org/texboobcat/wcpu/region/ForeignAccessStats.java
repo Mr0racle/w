@@ -44,27 +44,20 @@ public final class ForeignAccessStats {
         }
     }
 
-    // Only a refused access is counted, so this runs on a rare path; with no cuts it is one branch.
-    private static boolean isSibling(Region mine, Region owner, Regionizer regionizer) {
-        return regionizer.hasCuts() && regionizer.siblingsOf(mine).contains(owner);
+    // Only a refused access is counted, so this remains a cold path.
+    private static boolean isSibling(Region mine, RegionOwnershipSnapshot topology, long chunkPos) {
+        return topology.isSibling(mine.id(), chunkPos);
     }
 
-    /** Whether {@code owner} is another region that is ticking its block entities right now. */
-    static boolean busyForeign(Region mine, Regionizer regionizer, long chunkPos,
-                               it.unimi.dsi.fastutil.ints.Int2ObjectMap<RegionTickState> states) {
-        // Called on workers while the main thread may be rebuilding these maps. A torn read can
-        // give a stale answer or an index error; neither may fail the region, so both mean "no".
-        try {
-            Region owner = regionizer.regionForChunkLong(chunkPos);
-            RegionTickState state = owner == null || owner == mine ? null : states.get(owner.id());
-            boolean busy = state != null && state.inBlockEntityPhase();
-            if (busy && isSibling(mine, owner, regionizer)) {
-                SplitStats.refusedBlockEntity();
-            }
-            return busy;
-        } catch (RuntimeException tornRead) {
-            return false;
+    /** Whether another region owning the chunk is ticking its block entities right now. */
+    static boolean busyForeign(Region mine, RegionOwnershipSnapshot topology, long chunkPos) {
+        RegionOwnershipSnapshot.Owner owner = topology.ownerForChunk(chunkPos);
+        boolean busy = owner != null && owner.regionId() != mine.id()
+            && owner.state().inBlockEntityPhase();
+        if (busy && isSibling(mine, topology, chunkPos)) {
+            SplitStats.refusedBlockEntity();
         }
+        return busy;
     }
 
     /** Waits, without limit, for the region to stop running; does nothing for an unknown one. */
@@ -89,21 +82,15 @@ public final class ForeignAccessStats {
      * that is running right now, and that region's workers add and remove entities in those lists.
      * A world entity asking for neighbours through a Sable plot reaches such a cell.
      */
-    static boolean cellBusyForeign(Region mine, Regionizer regionizer, long cell,
-                                   it.unimi.dsi.fastutil.ints.Int2ObjectMap<RegionTickState> states) {
-        try {
-            Region owner = regionizer.regionForSection(cell);
-            RegionTickState state = owner == null || owner == mine ? null : states.get(owner.id());
-            if (state != null && state.isInFlight()) {
-                if (isSibling(mine, owner, regionizer)) {
-                    SplitStats.skippedEntityRead();
-                }
-                RegionTracker.foreignBlockEntityRefused();
-                BY_TYPE.computeIfAbsent("entity sections", key -> new LongAdder()).increment();
-                return true;
+    static boolean cellBusyForeign(Region mine, RegionOwnershipSnapshot topology, long cell) {
+        RegionOwnershipSnapshot.Owner owner = topology.ownerForSection(cell);
+        if (owner != null && owner.regionId() != mine.id() && owner.state().isInFlight()) {
+            if (topology.isSiblingSection(mine.id(), cell)) {
+                SplitStats.skippedEntityRead();
             }
-        } catch (RuntimeException tornRead) {
-            // a torn read of the maps the main thread rebuilds means "not busy"
+            RegionTracker.foreignBlockEntityRefused();
+            BY_TYPE.computeIfAbsent("entity sections", key -> new LongAdder()).increment();
+            return true;
         }
         return false;
     }

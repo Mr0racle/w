@@ -1,8 +1,10 @@
 package org.texboobcat.wcpu.guard;
 
 import org.texboobcat.wcpu.region.Region;
+import org.texboobcat.wcpu.region.RegionOwnershipSnapshot;
 
 import javax.annotation.Nullable;
+import java.util.concurrent.atomic.AtomicReference;
 
 // Which region, if any, the current thread is ticking.
 //
@@ -15,11 +17,17 @@ public final class RegionThreadContext {
     private RegionThreadContext() {
     }
 
-    public record Binding(Region region, String levelKey) {
+    public record Binding(Region region, String levelKey,
+                          AtomicReference<RegionOwnershipSnapshot> topology) {
+        /** Always resolves the latest published epoch, including for a task spanning a tick. */
+        public RegionOwnershipSnapshot snapshot() {
+            return this.topology.get();
+        }
     }
 
-    public static void enter(Region region, String levelKey) {
-        CURRENT.set(new Binding(region, levelKey));
+    public static void enter(Region region, String levelKey,
+                             AtomicReference<RegionOwnershipSnapshot> topology) {
+        CURRENT.set(new Binding(region, levelKey, topology));
     }
 
     public static void exit() {
