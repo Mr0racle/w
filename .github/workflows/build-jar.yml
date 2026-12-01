@@ -1,8 +1,7 @@
 name: Build JAR
 
-# Builds the mod, runs the unit tests and the GameTest server, and attaches the NeoForge JAR
-# to the run so it can be downloaded without building locally. A push to main whose
-# mod_version has no release yet (v1.3.0, ...) also publishes one with the JAR attached.
+# Build the mod, run unit tests, upload the NeoForge JAR, then run the GameTest server.
+# A push to main with a new mod_version also publishes one with the JAR attached.
 on:
   workflow_dispatch:
   push:
@@ -15,7 +14,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Only the release step below writes; it runs for pushes to main with a new version.
     permissions:
       contents: write
     steps:
@@ -25,8 +23,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - name: Build and test (PMD temporarily excluded)
-        run: bash ./gradlew build runGameTestServer --no-daemon --stacktrace -x pmdMain
+      - name: Build and unit test (PMD temporarily excluded)
+        run: bash ./gradlew build --no-daemon --stacktrace -x pmdMain
       - name: Upload NeoForge JAR
         uses: actions/upload-artifact@v7
         with:
@@ -36,6 +34,8 @@ jobs:
             !neoforge/build/libs/*-sources.jar
             !neoforge/build/libs/*-dev*.jar
           if-no-files-found: error
+      - name: Run GameTest server
+        run: bash ./gradlew runGameTestServer --no-daemon --stacktrace
       - name: Publish release for a new version
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
