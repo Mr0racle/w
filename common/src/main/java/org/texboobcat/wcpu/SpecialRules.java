@@ -34,6 +34,7 @@ public final class SpecialRules {
     public static final String SABLE_COLLIDERS_ID = "sable-colliders";
     public static final String SABLE_INDEX_ID = "sable-index";
     public static final String SABLE_PLOT_GUARD_ID = "sable-plot-guard";
+    public static final String REGION_SPLIT_ID = "region-split";
 
     private static final List<Rule> RULES = List.of(
         new Rule(CHAIN_CONVEYOR_ID, "create",
@@ -55,7 +56,13 @@ public final class SpecialRules {
                 + "chunk instead of generating one. Stops a mod that asks about a sub-level's local position "
                 + "as if it were in the world from crashing the server; the first request is logged with "
                 + "the code that made it.",
-            List.of("SablePlotGuardMixin")));
+            List.of("SablePlotGuardMixin")),
+        new Rule(REGION_SPLIT_ID, "wcpu",
+            "A region that stays far heavier than the rest is cut in two along its quietest line, so a second "
+                + "worker can run the other half. The halves sit side by side with no buffer between them: "
+                + "block writes that cross the line are handed to the main thread, and reads across it skip "
+                + "what the other half is running. See /wcpu split for the cut and how often the line is crossed.",
+            List.of()));
 
     private static final Set<String> ENABLED = ConcurrentHashMap.newKeySet();
     private static volatile Path file;

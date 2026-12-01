@@ -243,6 +243,31 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
         }
     }
 
+    // region-split: the two halves of a cut region sit side by side with no buffer, so a block write
+    // from one half into the other would change a chunk its worker is not allowed to touch. The write
+    // is handed to the main thread instead; the caller is told it succeeded. Counted in /wcpu split.
+    @Inject(
+        method = "setBlock(Lnet/minecraft/core/BlockPos;"
+            + "Lnet/minecraft/world/level/block/state/BlockState;II)Z",
+        at = @At("HEAD"), cancellable = true)
+    private void wcpu$deferSeamBlockWrite(BlockPos pos, BlockState state, int flags,
+                                          int recursionLeft, CallbackInfoReturnable<Boolean> cir) {
+        if (!RegionWorkers.isWorkerThread() || !((Object) this instanceof ServerLevel level)) {
+            return;
+        }
+        LevelRegionIndex index = RegionTracker.index(level);
+        Region mine = org.texboobcat.wcpu.guard.RegionThreadContext.current();
+        if (index == null || mine == null || !index.isSiblingChunk(mine,
+                net.minecraft.world.level.ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4))) {
+            return;
+        }
+        BlockPos target = pos.immutable();
+        org.texboobcat.wcpu.region.SplitStats.deferredWrite();
+        DeferredMainThreadWork.defer(MainThreadBoundaries.Boundary.CROSS_REGION_WRITES,
+            () -> level.setBlock(target, state, flags, recursionLeft));
+        cir.setReturnValue(true);
+    }
+
     @Inject(method = "addBlockEntityTicker", at = @At("HEAD"), cancellable = true)
     private void wcpu$deferNewTicker(TickingBlockEntity ticker, CallbackInfo ci) {
         if (!RegionWorkers.isWorkerThread()) {

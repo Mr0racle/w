@@ -43,6 +43,9 @@ public final class Regionizer {
     // ticking, so chunk churn inside a section costs nothing.
     private final Long2ObjectMap<LongSet> chunksBySection = new Long2ObjectOpenHashMap<>();
 
+    // Active cuts. Empty unless the region-split special rule has cut a region in two.
+    private final List<CutLine> cuts = new ArrayList<>();
+
     private int nextRegionId = 1;
     private long mergeCount;
     private long splitCount;
@@ -81,6 +84,42 @@ public final class Regionizer {
 
     public long splitCount() {
         return this.splitCount;
+    }
+
+    public List<CutLine> cuts() {
+        return Collections.unmodifiableList(this.cuts);
+    }
+
+    public boolean hasCuts() {
+        return !this.cuts.isEmpty();
+    }
+
+    // Whether any cut stands between the two sections. Cheap when there are no cuts.
+    public boolean separated(long a, long b) {
+        for (int i = 0; i < this.cuts.size(); i++) {
+            if (this.cuts.get(i).separates(a, b)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Regions that touch region across a cut: closer than mergeRadius, kept apart on purpose. They
+    // are the only regions a worker can reach without crossing the usual buffer.
+    public List<Region> siblingsOf(Region region) {
+        List<Region> found = new ArrayList<>(2);
+        if (this.cuts.isEmpty()) {
+            return found;
+        }
+        for (LongIterator it = region.sections().iterator(); it.hasNext(); ) {
+            long section = it.nextLong();
+            for (Region other : closeRegions(section)) {
+                if (other != region && !found.contains(other)) {
+                    found.add(other);
+                }
+            }
+        }
+        return found;
     }
 
     public Region regionForId(int id) {
@@ -185,25 +224,157 @@ public final class Regionizer {
         this.sectionToRegion.put(section, survivor);
 
         if (neighbors.size() > 1) {
-            List<Region> absorbed = new ArrayList<>(neighbors.size() - 1);
-            for (Region other : neighbors) {
-                if (other == survivor) {
-                    continue;
-                }
-                for (LongIterator it = other.sections().iterator(); it.hasNext(); ) {
-                    long s = it.nextLong();
-                    survivor.addSection(s);
-                    this.sectionToRegion.put(s, survivor);
-                }
-                this.regionsById.remove(other.id());
-                absorbed.add(other);
+            absorb(survivor, neighbors);
+        }
+    }
+
+    // Moves every region in others (except survivor itself) into survivor.
+    private void absorb(Region survivor, List<Region> others) {
+        List<Region> absorbed = new ArrayList<>(others.size());
+        for (Region other : others) {
+            if (other == survivor) {
+                continue;
             }
-            this.mergeCount++;
-            this.listener.onRegionsMerged(survivor, absorbed);
-            for (Region dead : absorbed) {
-                this.listener.onRegionDestroyed(dead);
+            for (LongIterator it = other.sections().iterator(); it.hasNext(); ) {
+                long s = it.nextLong();
+                survivor.addSection(s);
+                this.sectionToRegion.put(s, survivor);
+            }
+            this.regionsById.remove(other.id());
+            absorbed.add(other);
+        }
+        this.mergeCount++;
+        this.listener.onRegionsMerged(survivor, absorbed);
+        for (Region dead : absorbed) {
+            this.listener.onRegionDestroyed(dead);
+        }
+    }
+
+    // ---- cuts -----------------------------------------------------------------------------
+
+    // Adds a cut and splits every region it disconnects. Returns the number of regions split.
+    // Runs on the main thread after the affected regions are idle, like update().
+    public int applyCut(CutLine cut) {
+        if (this.cuts.contains(cut)) {
+            return 0;
+        }
+        this.cuts.add(cut);
+        int split = 0;
+        for (Region region : new ArrayList<>(this.regionsById.values())) {
+            List<LongSet> components = connectedComponents(region.sections());
+            if (components.size() > 1) {
+                splitRegion(region, components);
+                split++;
             }
         }
+        return split;
+    }
+
+    // Removes a cut and merges the halves that now touch again. Returns the number of merges.
+    public int removeCut(CutLine cut) {
+        if (!this.cuts.remove(cut)) {
+            return 0;
+        }
+        int merges = 0;
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Region region : new ArrayList<>(this.regionsById.values())) {
+                if (!this.regionsById.containsKey(region.id())) {
+                    continue;
+                }
+                List<Region> touching = touchingRegions(region);
+                if (!touching.isEmpty()) {
+                    touching.add(region);
+                    absorb(largest(touching), touching);
+                    merges++;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        return merges;
+    }
+
+    // Whether the cut still keeps two parts of the world apart: some pair of sections within
+    // mergeRadius of each other lies on opposite sides of it.
+    public boolean cutIsActive(CutLine cut) {
+        for (LongIterator it = this.sectionToRegion.keySet().iterator(); it.hasNext(); ) {
+            long section = it.nextLong();
+            int sx = RegionSectionPos.x(section);
+            int sz = RegionSectionPos.z(section);
+            for (int dx = -this.mergeRadius; dx <= this.mergeRadius; dx++) {
+                for (int dz = -this.mergeRadius; dz <= this.mergeRadius; dz++) {
+                    long near = RegionSectionPos.pack(sx + dx, sz + dz);
+                    if (this.sectionToRegion.containsKey(near) && cut.separates(section, near)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    // Checks the structure the rest of the mod relies on, and describes every way it is broken:
+    // each section has exactly one owner, no region is empty, no cut is left over, and two distinct
+    // regions are never within mergeRadius of each other unless a cut keeps them apart on purpose.
+    public List<String> verifyInvariants() {
+        List<String> problems = new ArrayList<>();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (Region region : this.regionsById.values()) {
+            if (region.sectionCount() == 0) {
+                problems.add("region#" + region.id() + " has no sections");
+            }
+            for (LongIterator it = region.sections().iterator(); it.hasNext(); ) {
+                long section = it.nextLong();
+                if (!seen.add(section)) {
+                    problems.add("section " + RegionSectionPos.toString(section) + " is in two regions");
+                } else if (this.sectionToRegion.get(section) != region) {
+                    problems.add("section " + RegionSectionPos.toString(section) + " of region#"
+                        + region.id() + " is owned by another region in the lookup");
+                }
+                addCloseNeighbourProblems(region, section, problems);
+            }
+        }
+        if (seen.size() != this.sectionToRegion.size()) {
+            problems.add("the lookup holds " + this.sectionToRegion.size() + " sections but regions hold "
+                + seen.size());
+        }
+        for (CutLine cut : this.cuts) {
+            if (!cutIsActive(cut)) {
+                problems.add("cut " + cut + " separates nothing");
+            }
+        }
+        return problems;
+    }
+
+    private void addCloseNeighbourProblems(Region region, long section, List<String> problems) {
+        int sx = RegionSectionPos.x(section);
+        int sz = RegionSectionPos.z(section);
+        for (int dx = -this.mergeRadius; dx <= this.mergeRadius; dx++) {
+            for (int dz = -this.mergeRadius; dz <= this.mergeRadius; dz++) {
+                long near = RegionSectionPos.pack(sx + dx, sz + dz);
+                Region other = this.sectionToRegion.get(near);
+                if (other != null && other != region && !separated(section, near)
+                    && region.id() < other.id()) {
+                    problems.add("region#" + region.id() + " and region#" + other.id()
+                        + " are within mergeRadius at " + RegionSectionPos.toString(section)
+                        + " with no cut between them");
+                }
+            }
+        }
+    }
+
+    private List<Region> touchingRegions(Region region) {
+        List<Region> found = new ArrayList<>(2);
+        for (LongIterator it = region.sections().iterator(); it.hasNext(); ) {
+            for (Region other : neighboringRegions(it.nextLong())) {
+                if (other != region && !found.contains(other)) {
+                    found.add(other);
+                }
+            }
+        }
+        return found;
     }
 
     private void applyRemove(long section) {
@@ -268,8 +439,40 @@ public final class Regionizer {
         return fresh;
     }
 
-    // Distinct regions owning a section within mergeRadius of section.
+    // Distinct regions owning a section within mergeRadius of section, not counting any that a cut
+    // keeps apart.
     private List<Region> neighboringRegions(long section) {
+        return regionsWithin(section, true);
+    }
+
+    // The same regions, but only the ones a cut keeps apart.
+    private List<Region> closeRegions(long section) {
+        List<Region> all = regionsWithin(section, false);
+        List<Region> cutOff = new ArrayList<>(all.size());
+        int sx = RegionSectionPos.x(section);
+        int sz = RegionSectionPos.z(section);
+        for (Region region : all) {
+            if (touchesAcrossCut(region, sx, sz, section)) {
+                cutOff.add(region);
+            }
+        }
+        return cutOff;
+    }
+
+    private boolean touchesAcrossCut(Region region, int sx, int sz, long section) {
+        for (int dx = -this.mergeRadius; dx <= this.mergeRadius; dx++) {
+            for (int dz = -this.mergeRadius; dz <= this.mergeRadius; dz++) {
+                long near = RegionSectionPos.pack(sx + dx, sz + dz);
+                if ((dx != 0 || dz != 0) && this.sectionToRegion.get(near) == region
+                    && separated(section, near)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private List<Region> regionsWithin(long section, boolean honourCuts) {
         int sx = RegionSectionPos.x(section);
         int sz = RegionSectionPos.z(section);
         List<Region> found = new ArrayList<>(4);
@@ -278,8 +481,10 @@ public final class Regionizer {
                 if (dx == 0 && dz == 0) {
                     continue;
                 }
-                Region region = this.sectionToRegion.get(RegionSectionPos.pack(sx + dx, sz + dz));
-                if (region != null && !found.contains(region)) {
+                long near = RegionSectionPos.pack(sx + dx, sz + dz);
+                Region region = this.sectionToRegion.get(near);
+                if (region != null && !found.contains(region)
+                    && !(honourCuts && separated(section, near))) {
                     found.add(region);
                 }
             }
@@ -332,7 +537,7 @@ public final class Regionizer {
                     continue;
                 }
                 long neighbor = RegionSectionPos.pack(cx + dx, cz + dz);
-                if (unvisited.remove(neighbor)) {
+                if (!separated(current, neighbor) && unvisited.remove(neighbor)) {
                     component.add(neighbor);
                     queue.enqueue(neighbor);
                 }

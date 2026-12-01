@@ -44,6 +44,11 @@ public final class ForeignAccessStats {
         }
     }
 
+    // Only a refused access is counted, so this runs on a rare path; with no cuts it is one branch.
+    private static boolean isSibling(Region mine, Region owner, Regionizer regionizer) {
+        return regionizer.hasCuts() && regionizer.siblingsOf(mine).contains(owner);
+    }
+
     /** Whether {@code owner} is another region that is ticking its block entities right now. */
     static boolean busyForeign(Region mine, Regionizer regionizer, long chunkPos,
                                it.unimi.dsi.fastutil.ints.Int2ObjectMap<RegionTickState> states) {
@@ -52,7 +57,11 @@ public final class ForeignAccessStats {
         try {
             Region owner = regionizer.regionForChunkLong(chunkPos);
             RegionTickState state = owner == null || owner == mine ? null : states.get(owner.id());
-            return state != null && state.inBlockEntityPhase();
+            boolean busy = state != null && state.inBlockEntityPhase();
+            if (busy && isSibling(mine, owner, regionizer)) {
+                SplitStats.refusedBlockEntity();
+            }
+            return busy;
         } catch (RuntimeException tornRead) {
             return false;
         }
@@ -86,6 +95,9 @@ public final class ForeignAccessStats {
             Region owner = regionizer.regionForSection(cell);
             RegionTickState state = owner == null || owner == mine ? null : states.get(owner.id());
             if (state != null && state.isInFlight()) {
+                if (isSibling(mine, owner, regionizer)) {
+                    SplitStats.skippedEntityRead();
+                }
                 RegionTracker.foreignBlockEntityRefused();
                 BY_TYPE.computeIfAbsent("entity sections", key -> new LongAdder()).increment();
                 return true;
