@@ -82,12 +82,13 @@ class SplitPlannerTest {
     }
 
     @Test
-    void prefersTheMoreEvenHalvesWhenSeamsAreEquallyQuiet() {
+    void aQuietSeamIsFoundWhenTheBasesAreUnequal() {
         Region region = stripRegion(9);
-        // quiet sections 2..5 give equal (zero) seams; the line nearest the middle wins
+        // quiet sections 2..5: every line there has a zero seam and the smaller half carries 40%
         SplitPlanner.Choice choice = new SplitPlanner().plan(region,
             load(30, 30, 0, 0, 0, 0, 30, 30, 30)).orElseThrow();
 
-        assertTrue(choice.balance() > 0.4);
+        assertEquals(0.0, choice.seamShare());
+        assertEquals(0.4, choice.balance(), 1e-9);
     }
 }

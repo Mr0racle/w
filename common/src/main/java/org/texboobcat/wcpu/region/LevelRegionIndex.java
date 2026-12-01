@@ -940,7 +940,7 @@ public final class LevelRegionIndex implements RegionizerListener {
             return;
         }
         if (this.splitController == null) {
-            this.splitController = new RegionSplitController(new SplitHost(), new SplitPlanner());
+            this.splitController = new RegionSplitController(new RegionSplitHost(this), new SplitPlanner());
         }
         this.splitController.tick();
     }
@@ -951,114 +951,38 @@ public final class LevelRegionIndex implements RegionizerListener {
 
     // Whether the chunk belongs to a region that touches mine across a cut. Safe from workers.
     public boolean isSiblingChunk(Region mine, long chunkPos) {
-        Int2ObjectMap<it.unimi.dsi.fastutil.ints.IntSet> map = this.siblingIds;
-        if (map.isEmpty()) {
-            return false;
-        }
-        try {
-            Region owner = this.regionizer.regionForChunkLong(chunkPos);
-            it.unimi.dsi.fastutil.ints.IntSet mine2 = owner == null || owner == mine
-                ? null : map.get(mine.id());
-            return mine2 != null && mine2.contains(owner.id());
-        } catch (RuntimeException tornRead) {
-            return false;
-        }
+        return RegionSplitSupport.isSibling(this.siblingIds, this.regionizer, mine, chunkPos);
+    }
+
+    long splitServerTick() {
+        return this.serverTick;
+    }
+
+    Long2LongMap splitSectionCosts(Region region) {
+        return RegionSplitSupport.sectionCosts(this.level, this.regionizer, region,
+            this.states.get(region.id()));
+    }
+
+    // Runs action with every region idle, then rebuilds what depends on the topology.
+    void splitBarrier(Runnable action) {
+        MainThreadBoundaries.measure(MainThreadBoundaries.Boundary.TOPOLOGY_BARRIER,
+            MainThreadBoundaries.globalSource(this.levelKey), () -> {
+                if (RegionWorkers.anyTaskInFlight()) {
+                    RegionWorkers.awaitIdle();
+                }
+                awaitAllRegions();
+                drainDeferredCallbacks();
+                DeferredMainThreadWork.drain();
+                action.run();
+                this.topologyVersion++;
+                rehomeOrphans();
+                this.topologyBlocked.clear();
+                refreshSiblings();
+            });
     }
 
     private void refreshSiblings() {
-        if (!this.regionizer.hasCuts()) {
-            this.siblingIds = it.unimi.dsi.fastutil.ints.Int2ObjectMaps.emptyMap();
-            return;
-        }
-        Int2ObjectMap<it.unimi.dsi.fastutil.ints.IntSet> fresh =
-            new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
-        for (Region region : this.regionizer.regions()) {
-            List<Region> siblings = this.regionizer.siblingsOf(region);
-            if (!siblings.isEmpty()) {
-                it.unimi.dsi.fastutil.ints.IntSet ids = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
-                for (Region sibling : siblings) {
-                    ids.add(sibling.id());
-                }
-                fresh.put(region.id(), ids);
-            }
-        }
-        this.siblingIds = fresh;
-    }
-
-    // Per-section load estimate for choosing a cut: ticking chunks, block entities and entities.
-    private Long2LongMap splitSectionCosts(Region region) {
-        Long2LongMap costs = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
-        int shift = this.regionizer.sectionShift();
-        int width = 1 << shift;
-        for (it.unimi.dsi.fastutil.longs.LongIterator it = region.sections().iterator(); it.hasNext(); ) {
-            long section = it.nextLong();
-            int chunkX = RegionSectionPos.x(section) << shift;
-            int chunkZ = RegionSectionPos.z(section) << shift;
-            long weight = 0L;
-            for (int dx = 0; dx < width; dx++) {
-                for (int dz = 0; dz < width; dz++) {
-                    net.minecraft.world.level.chunk.LevelChunk chunk =
-                        this.level.getChunkSource().getChunkNow(chunkX + dx, chunkZ + dz);
-                    if (chunk != null) {
-                        weight += 1L + chunk.getBlockEntities().size();
-                    }
-                }
-            }
-            costs.put(section, weight);
-        }
-        RegionTickState state = this.states.get(region.id());
-        if (state != null) {
-            for (Int2ObjectMap.Entry<Entity> entry : state.entries()) {
-                net.minecraft.world.level.ChunkPos pos = entry.getValue().chunkPosition();
-                costs.merge(RegionSectionPos.fromChunk(pos.x, pos.z, shift), 4L, Long::sum);
-            }
-        }
-        return costs;
-    }
-
-    private final class SplitHost implements RegionSplitController.Host {
-        @Override
-        public long serverTick() {
-            return LevelRegionIndex.this.serverTick;
-        }
-
-        @Override
-        public Regionizer regionizer() {
-            return LevelRegionIndex.this.regionizer;
-        }
-
-        @Override
-        public int lanes() {
-            return RegionWorkers.poolSize();
-        }
-
-        @Override
-        public long crossings() {
-            return SplitStats.crossings();
-        }
-
-        @Override
-        public Long2LongMap sectionCosts(Region region) {
-            return splitSectionCosts(region);
-        }
-
-        @Override
-        public void atBarrier(Runnable action) {
-            MainThreadBoundaries.measure(MainThreadBoundaries.Boundary.TOPOLOGY_BARRIER,
-                MainThreadBoundaries.globalSource(LevelRegionIndex.this.levelKey), () -> {
-                    if (RegionWorkers.anyTaskInFlight()) {
-                        RegionWorkers.awaitIdle();
-                    }
-                    awaitAllRegions();
-                    drainDeferredCallbacks();
-                    DeferredMainThreadWork.drain();
-                    action.run();
-                    LevelRegionIndex.this.topologyVersion++;
-                    rehomeOrphans();
-                    LevelRegionIndex.this.topologyBlocked.clear();
-                    refreshSiblings();
-                });
-        }
+        this.siblingIds = RegionSplitSupport.siblingMap(this.regionizer);
     }
 
     private void applyPendingTopology() {
