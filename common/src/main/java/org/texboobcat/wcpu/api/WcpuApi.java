@@ -168,7 +168,8 @@ public final class WcpuApi {
         RegionThreadContext.Binding binding = RegionThreadContext.currentBinding();
         return binding != null
             && binding.levelKey().equals(level.dimension().location().toString())
-            && binding.region().ownsChunk(pos.getX() >> 4, pos.getZ() >> 4);
+            && binding.snapshot().ownsChunk(binding.region().id(),
+                net.minecraft.world.level.ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
     }
 
     /** Fails when code attempts a positional operation outside its owning region scope. */

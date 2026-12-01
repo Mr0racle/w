@@ -75,7 +75,7 @@ public final class RegionalChunkGameTestCases {
         MainThreadBoundaries.Snapshot before = MainThreadBoundaries.snapshot(
             MainThreadBoundaries.Boundary.TELEPORT_DIMENSION);
         Runnable teleport = () -> {
-            RegionThreadContext.enter(region, index.levelKey());
+            RegionThreadContext.enter(region, index.levelKey(), index.ownershipSnapshotReference());
             try {
                 entity.teleportTo(targetX, entity.getY(), entity.getZ());
             } finally {
@@ -130,7 +130,7 @@ public final class RegionalChunkGameTestCases {
             MainThreadBoundaries.Boundary.ENTITY_LIFECYCLE);
         double targetY = entity.getY() + 16.0;
         Runnable sectionMove = () -> {
-            RegionThreadContext.enter(region, index.levelKey());
+            RegionThreadContext.enter(region, index.levelKey(), index.ownershipSnapshotReference());
             try {
                 entity.setPos(entity.getX(), targetY, entity.getZ());
             } finally {
@@ -255,7 +255,7 @@ public final class RegionalChunkGameTestCases {
                     "executeOnRegion did not apply its world mutation");
 
                 Runnable queueMain = () -> {
-                    RegionThreadContext.enter(region, index.levelKey());
+                    RegionThreadContext.enter(region, index.levelKey(), index.ownershipSnapshotReference());
                     try {
                         WcpuApi.executeOnMainThread(level, mainPos, () -> {
                             mainThread.set(level.getServer().isSameThread());
@@ -614,7 +614,7 @@ public final class RegionalChunkGameTestCases {
                 new ScheduledTick<>(Blocks.STONE, first, level.getGameTime(), 5L));
             level.getBlockTicks().schedule(
                 new ScheduledTick<>(Blocks.STONE, second, level.getGameTime(), 6L));
-            RegionThreadContext.enter(region, index.levelKey());
+            RegionThreadContext.enter(region, index.levelKey(), index.ownershipSnapshotReference());
             try {
                 level.getBlockTicks().tick(level.getGameTime(), 2, (pos, block) -> {
                     executed.incrementAndGet();

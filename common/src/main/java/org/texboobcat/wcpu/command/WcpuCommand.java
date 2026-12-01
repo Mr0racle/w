@@ -201,6 +201,14 @@ public final class WcpuCommand {
             index.regionizer().splitCount()));
 
         lines.add(String.format(
+            "  ownership snapshot: last %.3f ms (peak %.3f), %d section(s), "
+                + "%d publication(s), %d failure(s)",
+            index.ownershipSnapshotLastBuildNanos() / 1_000_000.0,
+            index.ownershipSnapshotPeakBuildNanos() / 1_000_000.0,
+            index.ownershipSnapshotSectionCount(), index.ownershipSnapshotPublications(),
+            index.ownershipSnapshotFailures()));
+
+        lines.add(String.format(
             "  entities: scoped=%s, %.3f ms total, %d orphan(s), %d misplaced (repaired)",
             Config.scopedEntityTicking,
             index.lastEntityTickNanos() / 1_000_000.0,

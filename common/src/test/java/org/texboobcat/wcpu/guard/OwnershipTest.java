@@ -1,11 +1,16 @@
 package org.texboobcat.wcpu.guard;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.texboobcat.wcpu.region.Region;
+import org.texboobcat.wcpu.region.RegionOwnershipSnapshot;
+import org.texboobcat.wcpu.region.RegionTickState;
 import org.texboobcat.wcpu.region.Regionizer;
 import org.texboobcat.wcpu.region.RegionizerListener;
+
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -35,11 +40,28 @@ class OwnershipTest {
 
     // Builds a region the same way the server does, through the regionizer, rather than reaching
     // past the package boundary that keeps section ownership under the regionizer's control.
-    private static Region regionOwningOrigin() {
+    private record Fixture(Region region, RegionOwnershipSnapshot snapshot) {
+    }
+
+    private static Fixture regionOwningOrigin() {
         Regionizer regionizer = new Regionizer(2, 2, RegionizerListener.NOOP);
         regionizer.queueAddChunk(0, 0);
         regionizer.update();
-        return regionizer.regionForChunk(0, 0);
+        Region region = regionizer.regionForChunk(0, 0);
+        Int2ObjectOpenHashMap<RegionTickState> states = new Int2ObjectOpenHashMap<>();
+        states.put(region.id(), new RegionTickState(region.id()));
+        return new Fixture(region, RegionOwnershipSnapshot.capture(1L, regionizer, states));
+    }
+
+    private static Region enterOrigin() {
+        Fixture fixture = regionOwningOrigin();
+        bind(fixture);
+        return fixture.region();
+    }
+
+    private static void bind(Fixture fixture) {
+        RegionThreadContext.enter(fixture.region(), "overworld",
+            new AtomicReference<>(fixture.snapshot()));
     }
 
     @Test
@@ -51,7 +73,7 @@ class OwnershipTest {
 
     @Test
     void regionOwningTheChunkIsAllowed() {
-        RegionThreadContext.enter(regionOwningOrigin(), "overworld");
+        enterOrigin();
 
         assertTrue(Ownership.check("overworld", chunk(0, 0), Ownership.Mode.WRITE, log, false));
         assertTrue(Ownership.check("overworld", chunk(3, 3), Ownership.Mode.WRITE, log, false));
@@ -60,7 +82,7 @@ class OwnershipTest {
 
     @Test
     void readOfAnUnownedChunkIsAllowed() {
-        RegionThreadContext.enter(regionOwningOrigin(), "overworld");
+        enterOrigin();
 
         assertTrue(Ownership.check("overworld", chunk(100, 100), Ownership.Mode.READ, log, false));
         assertEquals(0, log.total());
@@ -68,7 +90,7 @@ class OwnershipTest {
 
     @Test
     void writeToAnUnownedChunkIsAViolation() {
-        RegionThreadContext.enter(regionOwningOrigin(), "overworld");
+        enterOrigin();
 
         assertFalse(Ownership.check("overworld", chunk(100, 100), Ownership.Mode.WRITE, log, false));
         assertEquals(1, log.total());
@@ -76,7 +98,7 @@ class OwnershipTest {
 
     @Test
     void anyAccessToAnotherDimensionIsAViolation() {
-        RegionThreadContext.enter(regionOwningOrigin(), "overworld");
+        enterOrigin();
 
         assertFalse(Ownership.check("the_nether", chunk(0, 0), Ownership.Mode.WRITE, log, false));
         assertFalse(Ownership.check("the_nether", chunk(0, 0), Ownership.Mode.READ, log, false));
@@ -85,7 +107,7 @@ class OwnershipTest {
 
     @Test
     void strictModeThrows() {
-        RegionThreadContext.enter(regionOwningOrigin(), "overworld");
+        enterOrigin();
 
         assertThrows(RegionViolationException.class,
             () -> Ownership.check("overworld", chunk(100, 100), Ownership.Mode.WRITE, log, true));
@@ -93,7 +115,7 @@ class OwnershipTest {
 
     @Test
     void exitRestoresMainThreadSemantics() {
-        RegionThreadContext.enter(regionOwningOrigin(), "overworld");
+        enterOrigin();
         RegionThreadContext.exit();
 
         assertNull(RegionThreadContext.current());
@@ -102,7 +124,7 @@ class OwnershipTest {
 
     @Test
     void violationLogDeduplicatesBySite() {
-        RegionThreadContext.enter(regionOwningOrigin(), "overworld");
+        enterOrigin();
 
         for (int i = 0; i < 50; i++) {
             Ownership.check("overworld", chunk(100, 100), Ownership.Mode.WRITE, log, false);
@@ -114,8 +136,9 @@ class OwnershipTest {
 
     @Test
     void violationLogRecordsTheOffendingRegionAndChunk() {
-        Region region = regionOwningOrigin();
-        RegionThreadContext.enter(region, "overworld");
+        Fixture fixture = regionOwningOrigin();
+        Region region = fixture.region();
+        bind(fixture);
 
         Ownership.check("overworld", chunk(100, 100), Ownership.Mode.WRITE, log, false);
 
@@ -132,7 +155,7 @@ class OwnershipTest {
 
     @Test
     void contextIsPerThread() throws Exception {
-        RegionThreadContext.enter(regionOwningOrigin(), "overworld");
+        enterOrigin();
 
         boolean[] otherThreadSawMainThread = new boolean[1];
         Thread other = new Thread(() -> otherThreadSawMainThread[0] = RegionThreadContext.onMainThread());

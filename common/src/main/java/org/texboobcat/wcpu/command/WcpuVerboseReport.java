@@ -123,6 +123,12 @@ final class WcpuVerboseReport {
                 index.peakVerifyNanos() / 1_000_000.0), ChatFormatting.WHITE))
             .append(WcpuReport.sep()).append(text(Lang.f("%d drift", index.discrepancies()),
                 index.discrepancies() == 0 ? ChatFormatting.GREEN : ChatFormatting.RED))));
+        send(source, indented(WcpuReport.label("Ownership snapshot", text(Lang.f(
+                "last %.3f ms (peak %.3f), %d section(s), %d publication(s), %d failure(s)",
+                index.ownershipSnapshotLastBuildNanos() / 1_000_000.0,
+                index.ownershipSnapshotPeakBuildNanos() / 1_000_000.0,
+                index.ownershipSnapshotSectionCount(), index.ownershipSnapshotPublications(),
+                index.ownershipSnapshotFailures()), ChatFormatting.WHITE))));
         send(source, indented(WcpuReport.label("Entities", WcpuReport.flag(Config.scopedEntityTicking))
             .append(WcpuReport.sep()).append(text(WcpuReport.ms(index.lastEntityTickNanos()), ChatFormatting.WHITE))
             .append(WcpuReport.sep()).append(warnIfPositive("%d orphan(s)", index.orphanEntityCount()))

@@ -6,12 +6,14 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.texboobcat.wcpu.guard.RegionThreadContext;
 import org.texboobcat.wcpu.region.DeferredMainThreadWork;
 import org.texboobcat.wcpu.region.Region;
-import org.texboobcat.wcpu.guard.RegionThreadContext;
+import org.texboobcat.wcpu.region.RegionOwnershipSnapshot;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -111,7 +113,8 @@ class WcpuApiTest {
     @Test
     void reportsOnlyBoundRegionScopes() {
         assertFalse(WcpuApi.isRegionThread());
-        RegionThreadContext.enter(new Region(7, 2), "minecraft:overworld");
+        RegionThreadContext.enter(new Region(7, 2), "minecraft:overworld",
+            new AtomicReference<>(RegionOwnershipSnapshot.empty()));
         try {
             assertTrue(WcpuApi.isRegionThread());
         } finally {

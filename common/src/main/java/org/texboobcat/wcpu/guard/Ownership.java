@@ -32,7 +32,7 @@ public final class Ownership {
 
         Region region = binding.region();
         boolean sameLevel = binding.levelKey().equals(levelKey);
-        if (sameLevel && region.ownsChunkLong(chunkPos)) {
+        if (sameLevel && binding.snapshot().ownsChunk(region.id(), chunkPos)) {
             return true;
         }
         if (sameLevel && mode == Mode.READ) {
@@ -74,7 +74,7 @@ public final class Ownership {
         }
 
         Region region = binding.region();
-        if (region.ownsSection(cell) || ownsNeighbourOf(region, cell)) {
+        if (binding.snapshot().ownsSectionOrNeighbour(region.id(), cell)) {
             return true;
         }
 
@@ -89,20 +89,6 @@ public final class Ownership {
             throw new RegionViolationException(message);
         }
         log.record(region.id(), binding.levelKey(), cellX, cellZ, Mode.WRITE, site);
-        return false;
-    }
-
-    private static boolean ownsNeighbourOf(Region region, long cell) {
-        int cellX = RegionSectionPos.x(cell);
-        int cellZ = RegionSectionPos.z(cell);
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                if ((dx != 0 || dz != 0)
-                    && region.ownsSection(RegionSectionPos.pack(cellX + dx, cellZ + dz))) {
-                    return true;
-                }
-            }
-        }
         return false;
     }
 
