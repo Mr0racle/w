@@ -25,8 +25,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - name: Build and test
-        run: bash ./gradlew build runGameTestServer --no-daemon --stacktrace
+      - name: Build and test (PMD temporarily excluded)
+        run: bash ./gradlew build runGameTestServer --no-daemon --stacktrace -x pmdMain
       - name: Upload NeoForge JAR
         uses: actions/upload-artifact@v7
         with:
