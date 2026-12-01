@@ -1,157 +1,169 @@
 # Region Scheduling and Concurrency Improvement Proposals
 
-> Review document only. This PR does not change runtime code or configuration.
-> The items below are proposals from a read-only source review. Confirm each against the current implementation and reproduce performance/concurrency concerns before implementing them.
+> Review/proposal document only. This PR changes documentation, not runtime code or configuration.
+> These are design proposals based on a static review. Validate each against the latest implementation and in-flight work before coding. The topology-map race described below is a hypothesis, not a confirmed defect.
 
 ## Executive summary
 
-The most important limitation for compact, dense bases is not the absence of region/worker infrastructure. The project already has regionization, region ownership, asynchronous region tasks, topology updates, and load balancing. The current scheduling unit is still a connected region, however, so a large compact base can remain one hot task while other workers have little useful work.
+The dominant workload problem is a large compact base becoming one connected region and therefore one scheduling bottleneck. The existing region/worker infrastructure and the current optimizations are valuable; the goal is not to replace them or rewrite the mod.
 
-The safest path is to strengthen the ownership and topology model first, measure the compact-base case, and only then consider splitting a single connected region into independently scheduled pieces. Moving the scheduler wholesale to Rust/C++ is unlikely to solve the underlying ownership problem.
+The key design change should be to stop treating **spatial proximity as proof that two areas must share one ticking owner**. Keep the safety guarantees that region ownership currently provides, but distinguish:
 
-## Priority 1 — Define safe chunk-level ownership before enabling adjacent-chunk parallelism
+- **Topology / safety ownership:** which mutable Minecraft state must be protected from concurrent access.
+- **Scheduling partitions:** independently executable pieces of work that can be assigned to different workers when their state and cross-boundary interactions are safe.
 
-### Observation
+A region should become larger only when there is a real shared-state dependency that cannot be handled by ownership routing or a controlled handoff. The merge/split operation itself should be a transaction: quiesce affected work, stage a new topology, transfer ownership, atomically publish one complete version, then resume. Never mutate the live topology piecemeal while workers can still read it.
+
+## Priority 1 — Replace proximity-driven over-merging with dependency-driven ownership
+
+### Current limitation
 
 - `Regionizer` groups active spatial sections and merges nearby active sections according to `mergeRadius`.
-- With `sectionShift = 0`, a section can correspond to one chunk, but this alone does not make adjacent chunks independent: the production configuration currently enforces a minimum merge radius of 2.
-- Existing storage/ownership paths rely on spatial separation between independently ticking regions. In particular, sharded entity storage and foreign-cell access assumptions must be revisited if neighbouring chunks can be assigned to different workers.
+- `sectionShift = 0` makes sections chunk-granular, but does not stop adjacent active chunks from merging when the configured merge radius connects them.
+- The current load-balancing unit is a connected region. A single large compact base can therefore remain one hot task even when multiple workers are idle.
+- Existing sharded entity-storage and foreign-cell rules rely on the current separation/ownership assumptions. Simply lowering `mergeRadius` would invalidate assumptions that need to be redesigned first.
 
-### Proposal
+### Proposed model
 
-Design an explicit ownership contract for chunk-granular execution. Before changing the merge policy, document which operations are:
-1. strictly chunk-local;
-2. allowed to read neighbouring chunks;
-3. allowed to mutate neighbouring chunks;
-4. required to be routed to an owning worker or serialized through a handoff.
+Do not merge two areas merely because they are neighbours or fall within a geometric radius. Use spatial proximity to identify *possible interactions*, then decide ownership based on the interaction contract:
 
-Then prototype chunk-level scheduling behind an experimental configuration. Keep a conservative fallback that merges chunks whenever an operation cannot be safely isolated.
+1. **Local state stays local.** A chunk (or smaller existing safe ownership unit, if supported) has one authoritative ticking owner for its mutable state during a tick epoch.
+2. **Cross-boundary reads are explicit.** A read may use an immutable/versioned snapshot or a documented read lease. It must not traverse another worker's live mutable collections without synchronization.
+3. **Cross-boundary writes are routed.** A worker must not directly mutate another partition's blocks, entities, block entities, tick queues, or storage. It emits a command to the owning partition's inbox; the owner applies it at a defined phase.
+4. **Operations requiring atomic shared state declare that dependency.** If an operation cannot be made safe with a routed command, snapshot, or subsystem-specific protocol, the involved ownership units must temporarily share one execution owner.
+5. **Unknown mod behavior remains conservative.** Keep a compatibility fallback for unclassified operations/mod integrations. Do not assume arbitrary mod code is chunk-local.
 
-### Acceptance criteria
+The resulting merge graph should represent **must-share-owner dependencies**, not simply adjacency of active chunks. Compute connected components of that dependency graph to determine which units truly need one owner. A geometric halo/guard can still be retained for collision/query safety, but it should not automatically force all nearby ticking work into one task.
 
-- No two workers can concurrently mutate the same owned state.
-- Cross-chunk writes have a defined owner/handoff protocol.
-- Entity movement, block changes, scheduled ticks, block events, and storage iteration remain correct at region boundaries.
-- Tests cover adjacent active chunks, compact connected bases, entity movement across boundaries, and simultaneous boundary updates.
+### Hysteresis and merge policy
 
-**Important:** Do not treat lowering `mergeRadius` or setting `sectionShift = 0` as a complete fix. The storage and ownership assumptions need to match the new scheduling granularity.
+- Merge only when a dependency cannot be safely routed or synchronized, or when measured scheduling overhead exceeds the benefit of separation.
+- Prefer stable ownership. Add a cooldown/minimum dwell time and asymmetric split/merge thresholds so a boundary does not oscillate between merged and split states every few ticks.
+- Keep a conservative fallback: if a cross-boundary operation cannot be classified or routed, temporarily coalesce the affected units and record why. Do not silently allow unsafe parallel access.
+- Record a merge reason (shared mutable object, unsupported callback, active transaction, etc.) so profiling can show which rule is preventing parallelism.
+- Do not use a single global `mergeRadius` as a proxy for all mod interaction semantics.
 
-## Priority 2 — Audit topology publication and concurrent readers
+This is the most direct route to fixing compact-base underutilization without throwing away the existing optimization work.
+
+## Priority 2 — Make every topology merge/split a transactional publication
+
+This is the concurrency-critical part. Merging and splitting must have the same strict protocol; neither operation may expose a half-updated ownership map.
+
+### Proposed transaction protocol
+
+1. **Plan against a stable version.** Read the currently published immutable topology snapshot and its monotonically increasing `topologyEpoch`. Build a proposed merge/split plan off to the side; do not mutate the active maps while planning.
+2. **Identify the complete affected set.** Include every partition whose ownership, entity storage shard, scheduled-tick queue, block-event queue, task queue, or cross-boundary inbox/outbox will change. Expand the set until all ownership-transfer dependencies are covered.
+3. **Quiesce only the affected set.** Mark those partitions as `QUIESCING` for the old epoch. Stop dispatching new tick tasks for them, but allow unrelated partitions to continue. Any new cross-boundary command targeting a quiescing partition is queued in its transition inbox, not applied against half-migrated state.
+4. **Drain in-flight work.** Wait for all tasks/read leases that can touch the affected state to finish. Drain or explicitly carry over pending handoffs. A timeout must abort/defer the topology transaction; it must never mean “assume idle” and continue with ownership transfer.
+5. **Stage migration privately.** Build the new owner map and new topology/index structures in temporary objects. Move or re-key entity/storage shards and transfer pending ticks/events/tasks using deterministic ownership rules. Preserve entity identity and ensure each pending action is transferred exactly once.
+6. **Validate before publication.** Check that every active ownership unit has exactly one owner; no mutable shard is owned by two partitions; every queued cross-boundary command has one destination; all migrated queues and indexes are internally consistent; and the planned dependency constraints are satisfied.
+7. **Publish atomically.** Publish one immutable topology snapshot with a single atomic-reference swap (or an equivalent synchronization primitive with a documented happens-before guarantee). The snapshot contains the epoch, owner lookup, region/partition membership, and the indexes needed by worker-side ownership checks. Never publish its maps one by one.
+8. **Resume on the new epoch.** Tasks carry the epoch they were scheduled against. A task from an old epoch must not start against new ownership; reject/reschedule it. Replay transition-inbox commands through the new owner in a defined order, then mark the new partitions runnable.
+9. **Retire old state only after readers are gone.** Keep the old snapshot valid until all readers holding it have completed (or use immutable snapshots whose lifetime is naturally safe). Then reclaim old structures.
+
+### Failure and cancellation rules
+
+- If planning, draining, migration, or validation fails, discard the staged topology and leave the old published topology authoritative.
+- Do not partially roll back live maps; there should be nothing to roll back because the active snapshot was never mutated.
+- A blocked/slow affected partition delays only that topology transaction, not unrelated region ticks.
+- Log transaction epoch, affected partition IDs, wait/drain duration, migration counts, validation failures, and abort reason. This makes rare race reports diagnosable.
+
+### Why this is safer
+
+Workers always read one internally consistent topology version. They cannot observe a new owner map with old shard membership, or vice versa. The quiescence/drain step prevents old-epoch tasks from mutating state after it has moved. Atomic publication alone is not enough: it must be combined with draining old writers and epoch-checking task dispatch.
+
+## Priority 3 — Audit topology readers and close any unsynchronized access
 
 ### Observation to verify
 
-Topology changes are coordinated by `LevelRegionIndex`, while region tasks run asynchronously. The source paths reviewed suggest that topology/index structures may be mutated during topology updates while some worker-side access checks can consult region/shard information.
+Topology changes are coordinated by `LevelRegionIndex`, while region tasks run asynchronously. The reviewed source paths suggest worker-side ownership/storage checks may consult region/shard information while topology changes are being applied.
 
-A potential concern is concurrent access to ordinary mutable maps (including FastUtil-backed maps) if a worker can read them while the main thread changes topology. Catching a runtime exception and treating the lookup as “not busy” would not protect against a stale or inconsistent read that does not throw.
+A potential concern is concurrent access to ordinary mutable maps (including FastUtil-backed maps) if a worker reads them while the main thread mutates them. Catching a runtime exception and treating the lookup as “not busy” does not protect against a stale or inconsistent read that does not throw.
 
-This is a **race hypothesis, not a confirmed bug**. The exact call paths and thread guarantees should be verified before changing implementation.
+This is a **race hypothesis, not a confirmed bug**. Trace the exact call paths and thread guarantees before concluding that a race exists.
 
 ### Proposal
 
-- Trace every worker-thread read of regionizer, region-index, shard-ownership, and foreign-access structures.
-- Record which thread owns each map and what synchronization/publication guarantee protects each read.
-- Add a stress test that repeatedly adds/removes sections and triggers merges/splits while unrelated regions continue ticking.
-- If concurrent reads are legitimate, consider publishing immutable topology snapshots (or an equivalent versioned read view) atomically, so workers see one internally consistent topology version.
-- If snapshots are not appropriate, establish and document a synchronization/barrier contract that covers every reader, not only the regions directly affected by a topology change.
+- Inventory every worker-thread read of `Regionizer`, `LevelRegionIndex`, shard ownership, foreign-access statistics, and storage indexes.
+- For each structure, document its writer thread, readers, publication mechanism, and whether readers can overlap topology changes.
+- Route worker lookups through the immutable published topology view described above, or through an explicitly synchronized read protocol.
+- Remove any “catch exception => treat as not busy/safe” fallback where it can turn an inconsistent lookup into permission to access foreign mutable state. Fail closed: defer/route the operation or abort the current work item.
+- Add a stress test that repeatedly adds/removes sections and triggers merges/splits while unrelated regions perform ownership and storage lookups.
 
 ### Acceptance criteria
 
 - No unsynchronized read/write access to mutable topology maps.
-- Stress tests run topology changes concurrently with worker-side ownership and storage lookups.
-- Tests assert both safety (no exceptions/corruption) and semantic correctness (no foreign shard access or lost ownership transitions).
+- Every worker task is associated with a topology epoch.
+- Tests verify no stale-epoch task can mutate state after ownership transfer.
+- Stress tests assert semantic correctness, not merely absence of exceptions: no duplicate owners, foreign shard mutation, lost entities, duplicate/lost scheduled ticks, or lost handoff commands.
 
-## Priority 3 — Measure and, if confirmed, batch topology removals
+## Priority 4 — Introduce scheduling partitions inside a large safe topology component
 
-### Observation
+Dependency-driven ownership may still leave a large component where some operations genuinely share state. Do not immediately turn every chunk into a separate worker task. Instead, evaluate a second-level partitioning model:
 
-The region split path appears to recompute connected components after section removals. If a large region loses many sections in one update, repeating a full connectivity traversal for each removal could make mass unload/topology changes disproportionately expensive.
+- Keep the existing region/topology component as a conservative safety envelope where required.
+- Divide its workload into bounded chunk groups or subregions with explicit owners when their state can be isolated.
+- Schedule those partitions independently; use a boundary command queue for cross-partition writes and immutable snapshots/read leases for permitted reads.
+- Track cross-partition traffic. If a pair of partitions constantly exchanges mutations, coalesce them based on measured cost or a declared must-share-owner dependency.
+- Use deterministic tick phases: collect commands, execute local work, publish read snapshots, route/apply boundary commands at defined synchronization points, then advance the epoch. Avoid arbitrary synchronous worker-to-worker calls that can deadlock.
+- Ensure an entity is ticked by exactly one owner per tick epoch. Movement across a boundary is a transfer transaction: source stops ticking it, destination accepts it, then ownership changes once.
+- Treat block entities, scheduled ticks, block events, entity lifecycle callbacks, and mod callbacks as separate compatibility surfaces; do not assume that block-level independence implies block-entity independence.
 
-This is a complexity concern inferred from the implementation; its real-world impact has not yet been benchmarked.
+This is a staged path to parallelizing compact bases while retaining a safe fallback for tightly coupled machinery.
 
-### Proposal
+## Priority 5 — Measure the compact-base case and topology churn
 
-Instrument topology updates and benchmark removal workloads at increasing region sizes. If repeated traversals are material, batch removals per affected region and recompute connected components once after the batch, while preserving the existing idle-region/topology-blocking guarantees.
-
-### Acceptance criteria
-
-- Benchmark records sections processed, connected-component traversals, topology-update duration, and affected region size.
-- Batched and current implementations produce identical region connectivity and ownership results in tests.
-- No regression in incremental single-section updates.
-
-## Priority 4 — Add a compact-base benchmark and targeted regression tests
-
-### Coverage gap
-
-The existing benchmark scripts appear to emphasize independent/distant areas. That is useful for measuring scaling across separate regions, but it does not isolate the key workload where a large compact base is merged into one hot region.
-
-Some existing scripts use RCON and modify game state (for example, gamerules, entities, or forceload state). They should not be run against a live world without an explicit test-world/reset procedure.
-
-### Proposal
-
-Add a reproducible benchmark scenario with:
+Add a reproducible benchmark with:
 - one dense, compact, continuously active base spanning many chunks;
 - several workers available, so idle-worker time can be observed;
-- a control scenario with the same approximate work distributed among spatially separated bases;
-- fixed entity/block/tick workloads and warm-up periods;
-- per-region tick time, queue delay, worker utilization, topology-update time, and total server tick duration.
+- a control scenario with similar work distributed among spatially separated bases;
+- fixed entity/block/block-entity/tick workloads and warm-up periods;
+- per-partition tick time, queue delay, worker utilization, cross-partition command volume, merge reasons, topology-transaction duration, and total server tick duration.
 
 Add regression tests for:
-- chunk-granular section configuration with adjacent chunks;
-- large connected-region split/removal;
-- repeated merge/split cycles;
-- ownership at chunk and storage-shard boundaries;
-- topology changes while unrelated region tasks continue.
+- adjacent active chunks under chunk-granular configuration;
+- compact connected bases that should remain split when no must-share-owner dependency exists;
+- a deliberately cross-boundary operation that must route or force coalescing;
+- merge/split during active unrelated region ticks;
+- repeated merge/split cycles and transaction aborts;
+- entity movement, scheduled ticks, block events, and storage-shard boundaries;
+- stale-epoch tasks and delayed transition-inbox commands.
 
-The benchmark should run only in a disposable, automatically reset test world, never against a user's normal world.
-
-## Priority 5 — Consider splitting a hot region only after the ownership contract exists
-
-### Observation
-
-The current load-balancing model schedules regions; a hot connected region remains one task. Grouping light regions or assigning a heavy region its own task cannot distribute one compact base across multiple workers.
-
-### Proposal
-
-After Priorities 1–4, evaluate a second-stage design that subdivides a hot region into independently owned chunk groups or subregions. This should be a separate scheduling concept from the current connected-region topology, with explicit rules for:
-- boundary reads and writes;
-- entity transfer and ticking;
-- scheduled ticks and block events;
-- block/entity lifecycle callbacks;
-- cross-partition operations and synchronization;
-- safe fallback/temporary coalescing when a workload crosses too many boundaries.
-
-Do not attempt to parallelize arbitrary Create machinery in the first iteration. A large Create contraption can have cross-chunk state and tightly coupled updates. Start with demonstrably local workloads, then investigate whether specific Create subsystems can use explicit handoff/synchronization protocols.
+The existing benchmark scripts appear to emphasize independent/distant areas and may not isolate one compact hot region. Some use RCON and modify game state (gamerules, entities, or forceload state); do not run them against a live world without an explicit disposable-world/reset procedure.
 
 ## Preserve existing successful special handling
 
-- **Sable:** retain the existing multithreaded spatial-index and deferred-block-change optimizations. Profile their remaining bottlenecks independently; do not replace working special-case handling as part of a general rewrite.
-- **Create chain conveyors:** the existing inbox/handoff path is a useful example of a subsystem-specific cross-region protocol. It should not be assumed to solve arbitrary contraption-wide parallelism.
-- **Existing region infrastructure:** this proposal does not suggest rebuilding the Region/Chunk/Worker architecture. The work is about validating and extending its current ownership and scheduling boundaries.
+- **Sable:** retain the existing multithreaded spatial-index and deferred-block-change optimizations. Profile remaining bottlenecks independently; do not replace working special-case handling as part of this work.
+- **Create chain conveyors:** the existing inbox/handoff path is a useful subsystem-specific example. It does not imply arbitrary Create contraptions are safe to split. Keep broad Create parallelism out of the first implementation until its state dependencies are mapped.
+- **Existing region infrastructure:** do not rebuild the Region/Chunk/Worker architecture. Extend its ownership and topology publication guarantees incrementally.
 
-## Native-language compute: profile first, isolate second
+## Topology-removal cost — measure before optimizing
 
-A Rust/C++ component may help for CPU-heavy algorithms that can operate on compact primitive data (for example, path/geometry calculations or other measured hot loops). It is not a substitute for safe Minecraft state ownership, and moving the scheduler/regionizer wholesale across an FFI boundary would add complexity around object access, data copies, lifetime, and thread affinity.
+The region split path appears to recompute connected components after section removals. If a large region loses many sections in one update, repeated traversals could make bulk unload/topology changes expensive. This is a complexity concern inferred from the implementation, not a measured bottleneck.
 
-Before introducing a native module:
-1. profile a representative server workload;
-2. identify a self-contained CPU-bound hotspot;
-3. define a primitive input/output boundary that does not expose live Minecraft objects;
-4. benchmark end-to-end gains including marshaling/copy costs;
-5. retain a Java fallback and verify deterministic results.
+Instrument removal workloads at increasing region sizes. If repeated traversals are material, batch removals per affected region and recompute connectivity once after the batch, preserving the transactional quiescence/publication guarantees.
+
+## Native-language compute — profile first
+
+A Rust/C++ component may help isolated CPU-heavy algorithms operating on primitive snapshots. It is not a substitute for safe Minecraft state ownership. Do not port the scheduler/regionizer wholesale as a response to region over-merging. First profile, isolate a CPU-bound loop, measure end-to-end gains including marshaling/copy costs, retain a Java fallback, and verify deterministic results.
 
 ## Suggested implementation order
 
-1. Map and document thread ownership/publication guarantees (Priority 2).
-2. Build the compact-base benchmark and concurrency regression tests (Priority 4).
-3. Measure topology-removal costs and batch only if the data supports it (Priority 3).
-4. Specify and prototype safe chunk-level ownership (Priority 1).
-5. Evaluate hot-region subdivision and selected subsystem integrations (Priority 5).
-6. Consider native acceleration only for profiled, isolated hotspots.
+1. Specify the interaction/dependency contract and merge reasons; preserve conservative fallback for unknown mod behavior.
+2. Implement or verify transactional topology changes: quiesce, drain, stage, validate, atomic publish, resume.
+3. Audit every worker-side topology/shard reader and add epoch/stress tests.
+4. Add compact-base benchmarks and measure how often/why regions are forced to coalesce.
+5. Prototype bounded scheduling partitions and boundary handoffs for demonstrably local workloads.
+6. Extend compatibility to selected mod subsystems only after explicit dependency analysis.
+7. Consider native acceleration only for separately profiled CPU hotspots.
 
 ## Review checklist for maintainers
 
-- [ ] Confirm the observations against the latest implementation and any in-flight changes.
-- [ ] Confirm or dismiss the topology-map race hypothesis with concrete call paths.
-- [ ] Validate that the benchmark scenario represents the compact-base workload.
-- [ ] Review the chunk-level ownership contract before changing merge/split policy.
-- [ ] Keep this work incremental; do not replace already-working Sable/Create special handling without measurements.
+- [ ] Does proximity still force a merge when no shared mutable-state dependency exists?
+- [ ] Is there exactly one authoritative owner for each mutable state unit per tick epoch?
+- [ ] Are all topology changes staged and atomically published only after affected old-epoch work drains?
+- [ ] Can any worker read a mutable topology map while it is being changed?
+- [ ] Do stale tasks and delayed handoffs get rejected/rerouted safely?
+- [ ] Can a compact base use multiple scheduling partitions without violating block/entity/mod callback semantics?
+- [ ] Are merge reasons, cross-partition traffic, and topology transaction costs observable?
+- [ ] Are Sable and existing Create special paths preserved unless measurements justify changes?
