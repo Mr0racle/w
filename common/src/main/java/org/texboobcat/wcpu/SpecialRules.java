@@ -33,6 +33,7 @@ public final class SpecialRules {
 
     public static final String SABLE_COLLIDERS_ID = "sable-colliders";
     public static final String SABLE_INDEX_ID = "sable-index";
+    public static final String SABLE_PLOT_GUARD_ID = "sable-plot-guard";
 
     private static final List<Rule> RULES = List.of(
         new Rule(CHAIN_CONVEYOR_ID, "create",
@@ -48,7 +49,13 @@ public final class SpecialRules {
             "Entity queries ask Sable which sub-levels intersect a box by testing every sub-level; this keeps "
                 + "a grid of them, rebuilt after each tick, so the query only looks at the sub-levels near the "
                 + "box. The answer is the same, and it matters with hundreds of small sub-levels.",
-            List.of("SableSubLevelIndexMixin")));
+            List.of("SableSubLevelIndexMixin")),
+        new Rule(SABLE_PLOT_GUARD_ID, "sable",
+            "A chunk request inside Sable's plot grid that no sub-level owns is answered with an empty "
+                + "chunk instead of generating one. Stops a mod that asks about a sub-level's local position "
+                + "as if it were in the world from crashing the server; the first request is logged with "
+                + "the code that made it.",
+            List.of("SablePlotGuardMixin")));
 
     private static final Set<String> ENABLED = ConcurrentHashMap.newKeySet();
     private static volatile Path file;
