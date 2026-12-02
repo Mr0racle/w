@@ -6,7 +6,19 @@ name: Build JAR
 on:
   workflow_dispatch:
   push:
+    branches: [main, proposal/region-monitor-ui]
+  pull_request:
     branches: [main]
+    paths:
+      - '.github/workflows/build-jar.yml'
+      - '.github/workflows/build-neoforge.yml'
+      - 'common/**'
+      - 'neoforge/**'
+      - 'gradle/**'
+      - 'build.gradle'
+      - 'gradle.properties'
+      - 'settings.gradle'
+      - 'gradlew'
 
 permissions:
   contents: read
