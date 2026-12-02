@@ -67,6 +67,7 @@ public final class RegionSplitController {
     private int noisyEvals;
     private boolean paused;
     private String lastDecision = "nothing yet";
+    private String notDominant = "no regions yet";
 
     public RegionSplitController(Host host, SplitPlanner planner) {
         this.host = host;
@@ -224,6 +225,7 @@ public final class RegionSplitController {
         Region heavy = dominantRegion();
         if (heavy == null) {
             this.overloadStreak = 0;
+            this.lastDecision = this.notDominant;
             this.overloadedRegion = -1;
             return;
         }
@@ -253,8 +255,16 @@ public final class RegionSplitController {
                 heaviest = region;
             }
         }
-        if (heaviest == null || heaviest.costNanos() < MIN_REGION_NANOS
-            || (double) heaviest.costNanos() / total < MIN_REGION_SHARE) {
+        if (heaviest == null) {
+            this.notDominant = "no regions yet";
+            return null;
+        }
+        double share = total <= 0L ? 0.0 : (double) heaviest.costNanos() / total;
+        if (heaviest.costNanos() < MIN_REGION_NANOS || share < MIN_REGION_SHARE) {
+            this.notDominant = String.format(
+                "no region dominates: heaviest region#%d takes %.1f ms (needs %.0f) and %.0f%% of the work (needs %.0f%%)",
+                heaviest.id(), heaviest.costNanos() / 1.0e6, MIN_REGION_NANOS / 1.0e6, 100.0 * share,
+                100.0 * MIN_REGION_SHARE);
             return null;
         }
         return heaviest;

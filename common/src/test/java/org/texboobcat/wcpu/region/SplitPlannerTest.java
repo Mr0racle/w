@@ -43,27 +43,42 @@ class SplitPlannerTest {
     }
 
     @Test
-    void refusesWhenEveryLineWouldCutThroughBusySections() {
+    void cutsACompactBaseDownTheMiddleWhenThereIsNoValley() {
         Region region = stripRegion(8);
-        Optional<SplitPlanner.Choice> choice = new SplitPlanner().plan(region,
-            load(10, 10, 10, 10, 10, 10, 10, 10));
+        SplitPlanner.Choice choice = new SplitPlanner().plan(region,
+            load(10, 10, 10, 10, 10, 10, 10, 10)).orElseThrow();
 
-        assertTrue(choice.isEmpty(), "uniform load has no valley, so no cut is worth it");
+        assertEquals(4, choice.line().coord(), "uniform load is cut in the middle");
+        assertEquals(0.5, choice.balance(), 1e-9);
+    }
+
+    @Test
+    void cutsABaseThatStartsAtSpawnBetweenSpawnAndTheBase() {
+        Region region = stripRegion(5);
+        // two quiet spawn sections, then a base of three busy ones
+        SplitPlanner.Choice choice = new SplitPlanner().plan(region,
+            load(2, 2, 30, 30, 30)).orElseThrow();
+
+        assertTrue(choice.line().coord() >= 3, "the base is split, not the idle spawn off it: " + choice.line());
+        assertTrue(choice.balance() >= 0.25);
     }
 
     @Test
     void refusesWhenOneHalfWouldCarryAlmostNothing() {
-        Region region = stripRegion(8);
-        Optional<SplitPlanner.Choice> choice = new SplitPlanner().plan(region,
-            load(100, 100, 100, 100, 100, 100, 1, 0));
-
-        assertTrue(choice.isEmpty() || choice.get().balance() >= 0.30);
+        Region region = stripRegion(2);
+        assertTrue(new SplitPlanner().plan(region, load(100, 1)).isEmpty());
     }
 
     @Test
-    void neverCutsASmallRegion() {
-        Region region = stripRegion(4);
-        assertTrue(new SplitPlanner().plan(region, load(50, 0, 0, 50)).isEmpty());
+    void cutsARegionOfTwoSections() {
+        Region region = stripRegion(2);
+        assertEquals(1, new SplitPlanner().plan(region, load(50, 50)).orElseThrow().line().coord());
+    }
+
+    @Test
+    void neverCutsASingleSection() {
+        Region region = stripRegion(1);
+        assertTrue(new SplitPlanner().plan(region, load(100)).isEmpty());
     }
 
     @Test

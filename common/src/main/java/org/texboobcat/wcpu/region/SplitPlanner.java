@@ -7,10 +7,12 @@ import java.util.Optional;
 
 // Chooses where to cut a heavy region in two.
 //
-// The cut should fall in a valley of the load map: the sections right next to the line, on both
-// sides, are where entities, block entities and neighbour updates can reach across to the sibling,
-// so a line through quiet sections keeps those crossings rare. The two halves must also carry
-// enough load each for the split to be worth anything.
+// Every line between two columns (or rows) of sections is a candidate. A line is good when the two
+// halves carry similar load, so both workers have something to do, and when the sections right next
+// to it are quiet, because that is where entities, block entities and neighbour updates can reach
+// across to the sibling. A quiet valley is preferred, but a compact base has none, so a line through
+// activity is still chosen when it balances the halves; the controller takes it back if the seam
+// turns out to be crossed too often.
 //
 // A pure function of its inputs: no clocks, no randomness, deterministic tie-breaks. Contains no
 // Minecraft types.
@@ -19,15 +21,15 @@ public final class SplitPlanner {
     /** Tunables. */
     public record Settings(
         double minHalfShare,    // each half must carry at least this share of the total load
-        double maxSeamShare,    // sections next to the line may carry at most this share together
-        int minSections,        // a region smaller than this is never cut
-        int seamWidth           // sections on each side of the line counted as the seam
+        int minSections,        // a region with fewer sections is never cut
+        int seamWidth,          // sections on each side of the line counted as the seam
+        double seamPenalty      // how much of the seam's load share is subtracted from the score
     ) {
-        public static final Settings DEFAULT = new Settings(0.30, 0.20, 6, 1);
+        public static final Settings DEFAULT = new Settings(0.25, 2, 1, 0.5);
 
         public Settings {
-            if (minHalfShare <= 0.0 || minHalfShare > 0.5 || maxSeamShare < 0.0 || maxSeamShare > 1.0
-                || minSections < 2 || seamWidth < 1) {
+            if (minHalfShare <= 0.0 || minHalfShare > 0.5 || minSections < 2 || seamWidth < 1
+                || seamPenalty < 0.0) {
                 throw new IllegalArgumentException("invalid split settings");
             }
         }
@@ -35,6 +37,11 @@ public final class SplitPlanner {
 
     /** A chosen line with how good it is. */
     public record Choice(CutLine line, double seamShare, double balance) {
+        // More even halves are better; load next to the line costs, because that is where the two
+        // halves can reach each other. A quiet valley wins over a balanced cut through activity.
+        double score(double seamPenalty) {
+            return this.balance - seamPenalty * this.seamShare;
+        }
     }
 
     private final Settings settings;
@@ -131,22 +138,21 @@ public final class SplitPlanner {
         }
         double smaller = (double) Math.min(left, right) / total;
         double seamShare = (double) seam / total;
-        if (smaller < this.settings.minHalfShare() || seamShare > this.settings.maxSeamShare()) {
+        if (smaller < this.settings.minHalfShare()) {
             return null;
         }
         return new Choice(line, seamShare, smaller);
     }
 
-    // Quieter seam first, then the more even split, then a fixed order so the result is stable.
-    private static boolean better(Choice a, Choice b) {
+    private boolean better(Choice a, Choice b) {
         if (b == null) {
             return true;
         }
-        if (a.seamShare() != b.seamShare()) {
-            return a.seamShare() < b.seamShare();
-        }
-        if (a.balance() != b.balance()) {
-            return a.balance() > b.balance();
+        double penalty = this.settings.seamPenalty();
+        double scoreA = a.score(penalty);
+        double scoreB = b.score(penalty);
+        if (scoreA != scoreB) {
+            return scoreA > scoreB;
         }
         if (a.line().axis() != b.line().axis()) {
             return a.line().axis() == CutLine.Axis.X;
