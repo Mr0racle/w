@@ -31,7 +31,7 @@ public final class RegionOverlay {
     private static final double WORLD_RADIUS = 512.0;
     private static final int PANEL_WIDTH = 184;
     private static final int PANEL_HEIGHT = 124;
-    private static final long STALE_NANOS = 2_000_000_000L;
+    private static final long STALE_NANOS = 6_000_000_000L;
 
     private static State state = State.disabled();
 
@@ -107,7 +107,8 @@ public final class RegionOverlay {
     public static void renderHud(GuiGraphics graphics) {
         State current = state;
         Minecraft minecraft = Minecraft.getInstance();
-        if (!current.active() || minecraft.options.hideGui || minecraft.player == null) {
+        if (!current.active() || minecraft.options.hideGui || minecraft.player == null
+            || minecraft.screen instanceof RegionMonitorScreen) {
             return;
         }
         drawMap(graphics, minecraft, current.payload());
