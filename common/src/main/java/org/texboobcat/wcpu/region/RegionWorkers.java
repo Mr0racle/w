@@ -231,8 +231,26 @@ public final class RegionWorkers {
         return grouped;
     }
 
+    // Isolated regions come first, each alone; the rest are balanced as usual.
     private static List<List<PlannedTask>> planGroups(LoadBalancePlanner planner,
                                                       List<PlannedTask> tasks) {
+        List<List<PlannedTask>> groups = new ArrayList<>();
+        List<PlannedTask> shared = new ArrayList<>(tasks.size());
+        for (PlannedTask task : tasks) {
+            if (task.region() != null && task.region().isolated()) {
+                groups.add(List.of(task));
+            } else {
+                shared.add(task);
+            }
+        }
+        if (!shared.isEmpty()) {
+            groups.addAll(balancedGroups(planner, shared));
+        }
+        return groups;
+    }
+
+    private static List<List<PlannedTask>> balancedGroups(LoadBalancePlanner planner,
+                                                          List<PlannedTask> tasks) {
         // Nothing to plan for one region or with balancing off: skip building the cost list.
         if (!balancing || tasks.size() < 2) {
             List<List<PlannedTask>> single = new ArrayList<>(tasks.size());

@@ -10,10 +10,12 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import org.texboobcat.wcpu.Lang;
 import org.texboobcat.wcpu.region.LevelRegionIndex;
 import org.texboobcat.wcpu.region.Region;
+import org.texboobcat.wcpu.region.RegionPins;
 import org.texboobcat.wcpu.region.RegionThrottle;
 import org.texboobcat.wcpu.region.RegionTracker;
 
@@ -23,8 +25,8 @@ import java.util.concurrent.CompletableFuture;
 //   /wcpu throttle                      list the regions pinned by hand
 //   /wcpu throttle set <id|here> <rate> pin a region to a rate (1/1, 3/4, 1/2, 1/3 ... 1/20)
 //   /wcpu throttle clear <id|here|all>  give the region(s) back to the adaptive policy
-// A pin lives until cleared or the server restarts, and is lost if the region is merged or split
-// into a new one. The id is the region number shown by /wcpu regions, in the level you are in.
+// A pin is saved with the world and follows the chunks it was set on through merges and splits.
+// The id is the region number shown by /wcpu regions, in the level you are in.
 final class WcpuThrottleCommand {
 
     private static final String REGION = "region";
@@ -73,7 +75,7 @@ final class WcpuThrottleCommand {
             return fail(source, Lang.t("No such region here. Use the number from /wcpu regions, or stand in one."));
         }
         // "1/1" is full speed, which is the same as clearing the pin but kept explicit.
-        pin(region, rung == 0 ? -1 : rung);
+        pin(source.getLevel(), region, rung == 0 ? -1 : rung);
         say(source, Lang.f("✔ Region #%d is now held at %s (%.1f TPS) until cleared.", region.id(),
             label, 20.0 * shareOf(label)), ChatFormatting.GREEN);
         return 1;
@@ -85,34 +87,23 @@ final class WcpuThrottleCommand {
         return Double.parseDouble(parts[0]) / Double.parseDouble(parts[1]);
     }
 
-    // Removing a pin starts the region from full speed again, rather than leaving it to climb back
-    // rung by rung (the adaptive policy then slows it again at once if it needs to).
-    private static void pin(Region region, int rung) {
-        region.setForcedRung(rung);
-        if (rung < 0) {
-            region.setTickDivisor(1);
-            region.setRelax(-1, 0);
-        }
+    private static void pin(ServerLevel level, Region region, int rung) {
+        RegionPins.of(level).setRung(RegionTracker.index(level), region, rung);
     }
 
     private static int clear(CommandSourceStack source, Region region) {
         if (region == null) {
             return fail(source, Lang.t("No such region here. Use the number from /wcpu regions, or stand in one."));
         }
-        pin(region, -1);
+        pin(source.getLevel(), region, -1);
         say(source, Lang.f("✔ Region #%d is back under the adaptive policy.", region.id()), ChatFormatting.GREEN);
         return 1;
     }
 
     private static int clearAll(CommandSourceStack source) {
         int cleared = 0;
-        for (LevelRegionIndex index : RegionTracker.indexes()) {
-            for (Region region : index.regionizer().regions()) {
-                if (region.forcedRung() >= 0) {
-                    pin(region, -1);
-                    cleared++;
-                }
-            }
+        for (ServerLevel level : source.getServer().getAllLevels()) {
+            cleared += RegionPins.of(level).clear();
         }
         say(source, Lang.f("✔ Released %d pinned region(s).", cleared), ChatFormatting.GREEN);
         return cleared;

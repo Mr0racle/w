@@ -56,6 +56,8 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
             buffer.writeVarInt(cell.workerIndex() + 1);
             buffer.writeVarInt(cell.tickDivisor());
             buffer.writeFloat(cell.tickMillis());
+            buffer.writeByte(cell.forcedRung());
+            buffer.writeBoolean(cell.isolated());
         }
     }
 
@@ -79,7 +81,8 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
         List<Cell> cells = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             cells.add(new Cell(buffer.readLong(), buffer.readVarInt(), buffer.readVarInt() - 1,
-                buffer.readVarInt(), buffer.readFloat()));
+                buffer.readVarInt(), buffer.readFloat(), buffer.readByte(),
+                buffer.readBoolean()));
         }
         return new RegionVisualizationPayload(enabled, sectionShift, currentRegionId,
             parallelRegions, merges, splits, language, monitor, openMonitor,
@@ -92,6 +95,6 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
     }
 
     public record Cell(long section, int regionId, int workerIndex, int tickDivisor,
-                       float tickMillis) {
+                       float tickMillis, int forcedRung, boolean isolated) {
     }
 }

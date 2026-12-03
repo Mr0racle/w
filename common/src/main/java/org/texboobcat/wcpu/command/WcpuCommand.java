@@ -59,6 +59,7 @@ public final class WcpuCommand {
             .then(WcpuConfigCommand.node())
             .then(WcpuConfigCommand.languageNode())
             .then(WcpuThrottleCommand.node())
+            .then(WcpuRegionCommand.node())
             .then(WcpuSpecialCommand.node())
             .then(WcpuSplitCommand.node())
             .then(Commands.literal("status")
@@ -458,7 +459,7 @@ public final class WcpuCommand {
             for (it.unimi.dsi.fastutil.longs.LongIterator iterator = region.sections().iterator();
                  iterator.hasNext(); ) {
                 cells.add(new RegionVisualizationPayload.Cell(iterator.nextLong(), region.id(),
-                    worker, divisor, millis));
+                    worker, divisor, millis, region.forcedRung(), region.isolated()));
             }
         }
         return cells;

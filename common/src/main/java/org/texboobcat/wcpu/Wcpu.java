@@ -12,6 +12,8 @@ import org.texboobcat.wcpu.command.WcpuCommand;
 import org.texboobcat.wcpu.network.WcpuNetwork;
 import org.texboobcat.wcpu.region.CompatibilityTicks;
 import org.texboobcat.wcpu.region.ParallelNaturalSpawner;
+import org.texboobcat.wcpu.region.LevelRegionIndex;
+import org.texboobcat.wcpu.region.RegionPins;
 import org.texboobcat.wcpu.region.RegionTracker;
 import org.texboobcat.wcpu.region.RegionWorkers;
 
@@ -46,6 +48,10 @@ public final class Wcpu {
 
         TickEvent.SERVER_LEVEL_PRE.register(serverLevel -> {
             RegionTracker.onLevelTick(serverLevel);
+            LevelRegionIndex index = RegionTracker.index(serverLevel);
+            if (index != null) {
+                RegionPins.of(serverLevel).apply(index);
+            }
             WcpuCommand.tickVisualization(serverLevel);
         });
 

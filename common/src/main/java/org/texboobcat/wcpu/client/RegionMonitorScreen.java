@@ -11,6 +11,7 @@ import org.texboobcat.wcpu.network.MapTilesPayload;
 import org.texboobcat.wcpu.network.MonitorRequestPayload;
 import org.texboobcat.wcpu.network.RegionVisualizationPayload;
 import org.texboobcat.wcpu.region.RegionSectionPos;
+import org.texboobcat.wcpu.region.RegionThrottle;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -59,6 +60,9 @@ public final class RegionMonitorScreen extends Screen {
     private double dragY;
     private boolean dragging;
     private boolean centered;
+    private MonitorMenu menu;
+    // Entry point for tools that will come later.
+    private boolean editing;
     private long ticks;
 
     public RegionMonitorScreen(RegionVisualizationPayload payload) {
@@ -167,6 +171,7 @@ public final class RegionMonitorScreen extends Screen {
         this.terrain.clear();
         this.received.clear();
         this.requested.clear();
+        this.menu = null;
         this.dimension = nextDimension;
         this.plots = nextPlots;
         this.pendingCenter = true;
@@ -314,11 +319,21 @@ public final class RegionMonitorScreen extends Screen {
         drawSidebar(g, right + 16, MAP_TOP + 8, this.width - right - 32, mouseX, mouseY);
         g.disableScissor();
 
-        String hint = tr("Wheel: zoom / scroll list   Drag: move   Click: select   Esc: close",
-            "Колесо: масштаб / список   Тянуть: движение   Клик: выбор   Esc: закрыть");
+        String hint = tr("Wheel: zoom / scroll list   Drag: move   Right click: region menu   Esc: close",
+            "Колесо: масштаб / список   Тянуть: движение   ПКМ: меню региона   Esc: закрыть");
         g.drawString(this.font, this.font.plainSubstrByWidth(hint, this.width - 24), 12,
             this.height - 22, MonitorStyle.MUTED, false);
-        drawHover(g, mouseX, mouseY);
+        if (this.menu == null) {
+            drawHover(g, mouseX, mouseY);
+        } else {
+            this.menu.draw(g, this.font, mouseX, mouseY);
+        }
+        if (this.editing) {
+            g.renderOutline(12, MAP_TOP, right - 12, bottom - MAP_TOP, MonitorStyle.ACCENT);
+            g.drawString(this.font, tr("Edit mode: tools are coming later",
+                "Режим редактирования: инструменты появятся позже"), 18, MAP_TOP + 6,
+                MonitorStyle.ACCENT, true);
+        }
         // Do not call Screen.render() here: its default implementation applies menu blur.
     }
 
@@ -398,6 +413,8 @@ public final class RegionMonitorScreen extends Screen {
             this.cell = DEFAULT_CELL;
             centerView();
         }));
+        result.add(new Button(this.width - 36, 24, "✎", this.editing,
+            () -> this.editing = !this.editing));
         return result;
     }
 
@@ -521,18 +538,34 @@ public final class RegionMonitorScreen extends Screen {
         g.fill(x, y, x + 3, y + 10, MonitorStyle.heat(selected.tickMillis()));
         g.drawString(this.font, tr("Region", "Регион") + " #" + selected.regionId(), x + 8, y + 1,
             MonitorStyle.TEXT, false);
+        if (!this.plots) {
+            dots(g, x + width - 4, y);
+        }
         line(g, x, y + 18, width, tr("Tick time", "Время тика"),
             String.format(Locale.ROOT, "%.2f ms", selected.tickMillis()));
         line(g, x, y + 31, width, tr("Worker", "Поток"),
             selected.workerIndex() < 0 ? "—" : "T" + selected.workerIndex());
         line(g, x, y + 44, width, tr("Tick rate", "Частота тиков"),
-            selected.tickDivisor() <= 1 ? "20 TPS" : "20 / " + selected.tickDivisor());
+            rateText(selected));
         line(g, x, y + 57, width, tr("Sections", "Секции"), Long.toString(this.payload.cells()
             .stream().filter(c -> c.regionId() == selected.regionId()).count()));
         long middle = middleCell(selected.regionId()).section();
         int blocks = 16 << this.payload.sectionShift();
         line(g, x, y + 70, width, "X / Z", ((long) RegionSectionPos.x(middle) * blocks + blocks / 2)
             + " / " + ((long) RegionSectionPos.z(middle) * blocks + blocks / 2));
+    }
+
+    private String rateText(RegionVisualizationPayload.Cell c) {
+        if (c.forcedRung() >= 0) {
+            return RegionThrottle.rungLabels().get(c.forcedRung()) + tr(" pinned", " закр.");
+        }
+        return c.tickDivisor() <= 1 ? "20 TPS" : "20 / " + c.tickDivisor();
+    }
+
+    private static void dots(GuiGraphics g, int x, int y) {
+        for (int i = 0; i < 3; i++) {
+            g.fill(x, y + 1 + i * 3, x + 2, y + 3 + i * 3, MonitorStyle.TEXT);
+        }
     }
 
     private void drawRow(GuiGraphics g, RegionVisualizationPayload.Cell c, int x, int top, int width,
@@ -546,9 +579,31 @@ public final class RegionMonitorScreen extends Screen {
         String name = "#" + c.regionId()
             + (c.regionId() == this.payload.currentRegionId() ? tr("  you", "  вы") : "");
         g.drawString(this.font, name, x + 11, top + 3, MonitorStyle.TEXT, false);
+        // Marks of what an admin has set: the pinned rate, and a diamond for an own task.
+        String marks = (c.forcedRung() >= 0 ? RegionThrottle.rungLabels().get(c.forcedRung()) : "")
+            + (c.isolated() ? " ◆" : "");
+        g.drawString(this.font, marks, x + 17 + this.font.width(name), top + 3,
+            MonitorStyle.ACCENT, false);
         String load = String.format(Locale.ROOT, "%.1f ms", c.tickMillis());
-        g.drawString(this.font, load, x + width - 4 - this.font.width(load), top + 3,
+        int edge = x + width - (this.plots ? 4 : 14);
+        g.drawString(this.font, load, edge - this.font.width(load), top + 3,
             MonitorStyle.MUTED, false);
+        if (!this.plots) {
+            dots(g, x + width - 6, top + 3);
+        }
+    }
+
+    // Opens beside the given point, kept inside the window.
+    private void openMenu(int regionId, double x, double y) {
+        RegionVisualizationPayload.Cell c = regionCells().get(regionId);
+        if (c == null || this.plots) {
+            return;
+        }
+        this.selectedRegion = regionId;
+        this.menu = new MonitorMenu(regionId, this.dimension, "ru".equals(this.payload.language()),
+            (int) Math.max(4, Math.min(this.width - MonitorMenu.width() - 4, x)),
+            (int) Math.max(4, Math.min(this.height - MonitorMenu.height() - 4, y)),
+            c.forcedRung(), c.isolated());
     }
 
     private void drawScrollbar(GuiGraphics g, int x, int total) {
@@ -614,6 +669,22 @@ public final class RegionMonitorScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (this.menu != null) {
+            if (!this.menu.click(mouseX, mouseY)) {
+                this.menu = null;
+            }
+            return true;
+        }
+        if (button == 1 && isInsideMap(mouseX, mouseY)) {
+            Integer owner = ownerAt(mouseX, mouseY);
+            if (owner != null) {
+                openMenu(owner, mouseX, mouseY);
+            }
+            return true;
+        }
+        if (button == 0 && clickCardMenu(mouseX, mouseY)) {
+            return true;
+        }
         if (button != 0) {
             return super.mouseClicked(mouseX, mouseY, button);
         }
@@ -627,9 +698,22 @@ public final class RegionMonitorScreen extends Screen {
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
-    private void pickOnMap(double mouseX, double mouseY) {
-        Integer owner = this.ownerBySection.get(RegionSectionPos.pack(
+    private Integer ownerAt(double mouseX, double mouseY) {
+        return this.ownerBySection.get(RegionSectionPos.pack(
             (int) Math.floor(sectionAtX(mouseX)), (int) Math.floor(sectionAtZ(mouseY))));
+    }
+
+    private boolean clickCardMenu(double mouseX, double mouseY) {
+        if (mouseX < this.width - 28 || mouseY < MAP_TOP + 4 || mouseY >= MAP_TOP + 22
+            || !regionCells().containsKey(this.selectedRegion) || this.plots) {
+            return false;
+        }
+        openMenu(this.selectedRegion, mouseX - MonitorMenu.width(), mouseY);
+        return true;
+    }
+
+    private void pickOnMap(double mouseX, double mouseY) {
+        Integer owner = ownerAt(mouseX, mouseY);
         if (owner != null) {
             this.selectedRegion = owner;
         }
@@ -660,7 +744,13 @@ public final class RegionMonitorScreen extends Screen {
         if (row >= listRows() || this.listScroll + row >= ordered.size()) {
             return false;
         }
-        centerOnRegion(ordered.get(this.listScroll + row).regionId());
+        int regionId = ordered.get(this.listScroll + row).regionId();
+        // The dots at the right end of a row open the menu; the rest of the row goes there.
+        if (!this.plots && mouseX >= this.width - 30) {
+            openMenu(regionId, mouseX - MonitorMenu.width(), mouseY);
+        } else {
+            centerOnRegion(regionId);
+        }
         return true;
     }
 
@@ -688,6 +778,7 @@ public final class RegionMonitorScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        this.menu = null;
         if (scrollY != 0) {
             if (isInsideMap(mouseX, mouseY)) {
                 zoom(scrollY > 0 ? 1.15 : 1.0 / 1.15, mouseX, mouseY);

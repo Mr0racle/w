@@ -38,6 +38,8 @@ public final class Region {
     // Relaxation bookkeeping, owned by RegionThrottle (main thread only).
     // Rung an admin pinned this region to (/wcpu throttle), or -1. Overrides the adaptive policy.
     private volatile int forcedRung = -1;
+    // Set by an admin: never grouped with other regions into one task, and started first.
+    private volatile boolean isolated;
     private int relaxTarget = -1;
     private int relaxStreak;
 
@@ -185,6 +187,14 @@ public final class Region {
             // cycle deterministically, rather than all firing on the same tick.
             this.phase = divisor <= 1 ? 0 : Math.floorMod(this.id * 2654435761L, divisor);
         }
+    }
+
+    public boolean isolated() {
+        return this.isolated;
+    }
+
+    public void setIsolated(boolean value) {
+        this.isolated = value;
     }
 
     public int forcedRung() {
