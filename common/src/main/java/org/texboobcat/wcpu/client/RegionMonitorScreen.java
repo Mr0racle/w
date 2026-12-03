@@ -20,6 +20,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 
 /** Full-screen, client-only view of the last server-published region snapshot. */
 public final class RegionMonitorScreen extends Screen {
@@ -210,31 +212,42 @@ public final class RegionMonitorScreen extends Screen {
         if (this.ticks % 5 != 0) {
             return;
         }
-        int side = 1 << this.payload.sectionShift();
-        List<Long> wanted = new ArrayList<>();
-        // Nearest to the middle of the view first.
+        long[] wanted = wantedChunks();
+        if (wanted.length > 0 || this.pendingCenter) {
+            request(wanted);
+        }
+    }
+
+    // Missing or old map chunks of visible sections, nearest to the middle of the view first.
+    private long[] wantedChunks() {
         List<RegionVisualizationPayload.Cell> visible = this.payload.cells().stream()
             .filter(c -> isVisible(c.section()))
             .sorted(Comparator.comparingDouble(c ->
                 Math.hypot(RegionSectionPos.x(c.section()) + 0.5 - this.centerX,
                     RegionSectionPos.z(c.section()) + 0.5 - this.centerZ)))
             .toList();
-        for (RegionVisualizationPayload.Cell c : visible) {
-            for (int i = 0; i < side * side && wanted.size() < MonitorRequestPayload.MAX_CHUNKS; i++) {
-                long chunk = ChunkPos.asLong(RegionSectionPos.x(c.section()) * side + i % side,
-                    RegionSectionPos.z(c.section()) * side + i / side);
-                Tile tile = this.tiles.get(chunk);
-                Long asked = this.requested.get(chunk);
-                if ((tile == null || this.ticks - tile.received() > TILE_REFRESH)
-                    && (asked == null || this.ticks - asked > TILE_RETRY)) {
-                    wanted.add(chunk);
-                    this.requested.put(chunk, this.ticks);
-                }
-            }
+        return visible.stream()
+            .flatMapToLong(c -> chunksOf(c.section()))
+            .filter(this::needsTile)
+            .limit(MonitorRequestPayload.MAX_CHUNKS)
+            .peek(chunk -> this.requested.put(chunk, this.ticks))
+            .toArray();
+    }
+
+    private LongStream chunksOf(long section) {
+        int side = 1 << this.payload.sectionShift();
+        return IntStream.range(0, side * side).mapToLong(i -> ChunkPos.asLong(
+            RegionSectionPos.x(section) * side + i % side,
+            RegionSectionPos.z(section) * side + i / side));
+    }
+
+    private boolean needsTile(long chunk) {
+        Tile tile = this.tiles.get(chunk);
+        if (tile != null && this.ticks - tile.received() <= TILE_REFRESH) {
+            return false;
         }
-        if (!wanted.isEmpty() || this.pendingCenter) {
-            request(wanted.stream().mapToLong(Long::longValue).toArray());
-        }
+        Long asked = this.requested.get(chunk);
+        return asked == null || this.ticks - asked > TILE_RETRY;
     }
 
     @Override
@@ -387,33 +400,31 @@ public final class RegionMonitorScreen extends Screen {
 
     private void drawTerrain(GuiGraphics g, long section) {
         int chunks = 1 << this.payload.sectionShift();
+        chunksOf(section).forEach(chunk -> {
+            Tile tile = this.tiles.get(chunk);
+            if (tile != null) {
+                drawTile(g, tile, (double) ChunkPos.getX(chunk) / chunks,
+                    (double) ChunkPos.getZ(chunk) / chunks, this.cell / chunks / MapTilesPayload.SIDE);
+            }
+        });
+    }
+
+    private void drawTile(GuiGraphics g, Tile tile, double sectionX, double sectionZ, double sample) {
         int side = MapTilesPayload.SIDE;
-        double sample = this.cell / chunks / side;
-        for (int cz = 0; cz < chunks; cz++) {
-            for (int cx = 0; cx < chunks; cx++) {
-                Tile tile = this.tiles.get(ChunkPos.asLong(
-                    RegionSectionPos.x(section) * chunks + cx,
-                    RegionSectionPos.z(section) * chunks + cz));
-                if (tile == null) {
-                    continue;
+        g.pose().pushPose();
+        g.pose().translate(screenX(sectionX), screenY(sectionZ), 0);
+        g.pose().scale((float) sample, (float) sample, 1.0F);
+        for (int z = 0; z < side; z++) {
+            int start = 0;
+            // Equal neighbours in a row are drawn as one rectangle.
+            for (int x = 1; x <= side; x++) {
+                if (x == side || tile.colors()[z * side + x] != tile.colors()[z * side + start]) {
+                    g.fill(start, z, x, z + 1, tile.colors()[z * side + start]);
+                    start = x;
                 }
-                g.pose().pushPose();
-                g.pose().translate(screenX(RegionSectionPos.x(section) + (double) cx / chunks),
-                    screenY(RegionSectionPos.z(section) + (double) cz / chunks), 0);
-                g.pose().scale((float) sample, (float) sample, 1.0F);
-                for (int z = 0; z < side; z++) {
-                    int start = 0;
-                    // Equal neighbours in a row are drawn as one rectangle.
-                    for (int x = 1; x <= side; x++) {
-                        if (x == side || tile.colors()[z * side + x] != tile.colors()[z * side + start]) {
-                            g.fill(start, z, x, z + 1, tile.colors()[z * side + start]);
-                            start = x;
-                        }
-                    }
-                }
-                g.pose().popPose();
             }
         }
+        g.pose().popPose();
     }
 
     // A translucent heat tint, plus a border only where the region actually ends.
@@ -422,23 +433,28 @@ public final class RegionMonitorScreen extends Screen {
         // Both edges come from the same function, so neighbours meet without gaps or overlap.
         int x0 = (int) Math.floor(screenX(sx)), x1 = (int) Math.floor(screenX(sx + 1));
         int y0 = (int) Math.floor(screenY(sz)), y1 = (int) Math.floor(screenY(sz + 1));
-        int id = c.regionId();
         int heat = heat(c.tickMillis());
-        boolean selected = id == this.selectedRegion;
+        boolean selected = c.regionId() == this.selectedRegion;
         g.fill(x0, y0, x1, y1, heat & 0x00FFFFFF | (selected ? 0x55000000 : 0x38000000));
-        int color = selected ? 0xFFFFFFFF : heat;
+        // Split the cell into 3x3 parts and paint those that touch a foreign neighbour.
         int t = this.cell >= 12 ? 2 : 1;
-        boolean west = same(sx - 1, sz, id), east = same(sx + 1, sz, id);
-        boolean north = same(sx, sz - 1, id), south = same(sx, sz + 1, id);
-        if (!west) g.fill(x0, y0, x0 + t, y1, color);
-        if (!east) g.fill(x1 - t, y0, x1, y1, color);
-        if (!north) g.fill(x0, y0, x1, y0 + t, color);
-        if (!south) g.fill(x0, y1 - t, x1, y1, color);
-        // Inner corners, where both sides continue but the diagonal does not.
-        if (west && north && !same(sx - 1, sz - 1, id)) g.fill(x0, y0, x0 + t, y0 + t, color);
-        if (east && north && !same(sx + 1, sz - 1, id)) g.fill(x1 - t, y0, x1, y0 + t, color);
-        if (west && south && !same(sx - 1, sz + 1, id)) g.fill(x0, y1 - t, x0 + t, y1, color);
-        if (east && south && !same(sx + 1, sz + 1, id)) g.fill(x1 - t, y1 - t, x1, y1, color);
+        int[] xs = {x0, x0 + t, x1 - t, x1};
+        int[] ys = {y0, y0 + t, y1 - t, y1};
+        for (int part = 0; part < 9; part++) {
+            int dx = part % 3 - 1, dz = part / 3 - 1;
+            if (onBorder(sx, sz, dx, dz, c.regionId())) {
+                g.fill(xs[dx + 1], ys[dz + 1], xs[dx + 2], ys[dz + 2],
+                    selected ? 0xFFFFFFFF : heat);
+            }
+        }
+    }
+
+    // Edges depend on one neighbour; corners also on the diagonal, which closes inner corners.
+    private boolean onBorder(int x, int z, int dx, int dz, int id) {
+        if (dx == 0 && dz == 0) {
+            return false;
+        }
+        return !(same(x + dx, z, id) && same(x, z + dz, id) && same(x + dx, z + dz, id));
     }
 
     private void drawPlayer(GuiGraphics g) {
@@ -567,33 +583,50 @@ public final class RegionMonitorScreen extends Screen {
             return super.mouseClicked(mouseX, mouseY, button);
         }
         if (isInsideMap(mouseX, mouseY)) {
-            Integer owner = this.ownerBySection.get(RegionSectionPos.pack(
-                (int) Math.floor(sectionAtX(mouseX)), (int) Math.floor(sectionAtZ(mouseY))));
-            if (owner != null) {
-                this.selectedRegion = owner;
-            }
-            this.dragging = true;
-            this.dragX = mouseX;
-            this.dragY = mouseY;
+            pickOnMap(mouseX, mouseY);
             return true;
         }
-        if (mouseY >= 10 && mouseY < 26) {
-            for (Button top : buttons()) {
-                if (mouseX >= top.x() && mouseX < top.x() + top.width()) {
-                    top.action().run();
-                    return true;
-                }
-            }
+        if (clickTopBar(mouseX, mouseY) || clickList(mouseX, mouseY)) {
+            return true;
         }
-        if (mouseX >= mapRight() + 8 && mouseY >= LIST_TOP) {
-            int row = (int) (mouseY - LIST_TOP) / LIST_ROW;
-            List<RegionVisualizationPayload.Cell> ordered = orderedRegions();
-            if (row < listRows() && this.listScroll + row < ordered.size()) {
-                centerOnRegion(ordered.get(this.listScroll + row).regionId());
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    private void pickOnMap(double mouseX, double mouseY) {
+        Integer owner = this.ownerBySection.get(RegionSectionPos.pack(
+            (int) Math.floor(sectionAtX(mouseX)), (int) Math.floor(sectionAtZ(mouseY))));
+        if (owner != null) {
+            this.selectedRegion = owner;
+        }
+        this.dragging = true;
+        this.dragX = mouseX;
+        this.dragY = mouseY;
+    }
+
+    private boolean clickTopBar(double mouseX, double mouseY) {
+        if (mouseY < 10 || mouseY >= 26) {
+            return false;
+        }
+        for (Button top : buttons()) {
+            if (mouseX >= top.x() && mouseX < top.x() + top.width()) {
+                top.action().run();
                 return true;
             }
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return false;
+    }
+
+    private boolean clickList(double mouseX, double mouseY) {
+        if (mouseX < mapRight() + 8 || mouseY < LIST_TOP) {
+            return false;
+        }
+        int row = (int) (mouseY - LIST_TOP) / LIST_ROW;
+        List<RegionVisualizationPayload.Cell> ordered = orderedRegions();
+        if (row >= listRows() || this.listScroll + row >= ordered.size()) {
+            return false;
+        }
+        centerOnRegion(ordered.get(this.listScroll + row).regionId());
+        return true;
     }
 
     @Override

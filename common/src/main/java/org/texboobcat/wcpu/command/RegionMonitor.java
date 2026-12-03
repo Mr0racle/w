@@ -6,7 +6,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.MapColor;
@@ -92,20 +91,21 @@ public final class RegionMonitor {
             view.plots = request.plots();
             send(player, view, false);
         }
+        sendTiles(player, view, level, request.chunks());
+    }
+
+    private static void sendTiles(ServerPlayer player, View view, ServerLevel level, long[] chunks) {
         long now = player.server.getTickCount();
-        if (request.chunks().length == 0 || now - view.lastTiles < MIN_TILE_INTERVAL_TICKS) {
+        LevelRegionIndex index = RegionTracker.index(level);
+        if (index == null || chunks.length == 0 || now - view.lastTiles < MIN_TILE_INTERVAL_TICKS) {
             return;
         }
         view.lastTiles = now;
         List<MapTilesPayload.Tile> tiles = new ArrayList<>();
-        LevelRegionIndex index = RegionTracker.index(level);
-        for (long packed : request.chunks()) {
+        for (long packed : chunks) {
             ChunkPos pos = new ChunkPos(packed);
             // Only chunks that belong to a region, and never a load or a wait.
-            if (index == null || index.regionForChunk(pos) == null) {
-                continue;
-            }
-            byte[] colors = sample(level, pos);
+            byte[] colors = index.regionForChunk(pos) == null ? null : sample(level, pos);
             if (colors != null) {
                 tiles.add(new MapTilesPayload.Tile(packed, colors));
             }
@@ -120,48 +120,63 @@ public final class RegionMonitor {
     private static byte[] sample(ServerLevel level, ChunkPos pos) {
         try {
             LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
-            if (chunk == null) {
-                return null;
-            }
-            int side = MapTilesPayload.SIDE;
-            int step = 16 / side;
-            byte[] colors = new byte[side * side * 2];
-            BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-            for (int x = 0; x < side; x++) {
-                int north = Integer.MIN_VALUE;
-                for (int z = 0; z < side; z++) {
-                    int localX = x * step, localZ = z * step;
-                    int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, localX, localZ);
-                    cursor.set(pos.getMinBlockX() + localX, y, pos.getMinBlockZ() + localZ);
-                    if (level.dimensionType().hasCeiling()) {
-                        // Skip the roof: find the first floor below an air gap.
-                        cursor.setY(Math.min(y, level.getMinBuildHeight() + 120));
-                        while (cursor.getY() > level.getMinBuildHeight()
-                            && !chunk.getBlockState(cursor).isAir()) {
-                            cursor.move(0, -1, 0);
-                        }
-                    }
-                    MapColor color = MapColor.NONE;
-                    while (cursor.getY() >= level.getMinBuildHeight()) {
-                        BlockState state = chunk.getBlockState(cursor);
-                        color = state.getMapColor(chunk, cursor);
-                        if (color != MapColor.NONE) {
-                            break;
-                        }
-                        cursor.move(0, -1, 0);
-                    }
-                    int height = cursor.getY();
-                    int shade = north == Integer.MIN_VALUE || height == north ? 1
-                        : height > north ? 2 : 0;
-                    north = height;
-                    int offset = (z * side + x) * 2;
-                    colors[offset] = (byte) color.id;
-                    colors[offset + 1] = (byte) shade;
-                }
-            }
-            return colors;
+            return chunk == null ? null : colors(level, chunk);
         } catch (RuntimeException exception) {
             return null;
+        }
+    }
+
+    private static byte[] colors(ServerLevel level, LevelChunk chunk) {
+        int side = MapTilesPayload.SIDE;
+        int step = 16 / side;
+        byte[] colors = new byte[side * side * 2];
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int x = 0; x < side; x++) {
+            int north = Integer.MIN_VALUE;
+            for (int z = 0; z < side; z++) {
+                MapColor color = surface(level, chunk, cursor, x * step, z * step);
+                int height = cursor.getY();
+                int offset = (z * side + x) * 2;
+                colors[offset] = (byte) color.id;
+                colors[offset + 1] = shade(north, height);
+                north = height;
+            }
+        }
+        return colors;
+    }
+
+    private static byte shade(int north, int height) {
+        if (north == Integer.MIN_VALUE || height == north) {
+            return 1;
+        }
+        return (byte) (height > north ? 2 : 0);
+    }
+
+    // Leaves the cursor on the block whose colour is returned.
+    private static MapColor surface(ServerLevel level, LevelChunk chunk,
+                                    BlockPos.MutableBlockPos cursor, int localX, int localZ) {
+        int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, localX, localZ);
+        cursor.set(chunk.getPos().getMinBlockX() + localX, y,
+            chunk.getPos().getMinBlockZ() + localZ);
+        if (level.dimensionType().hasCeiling()) {
+            skipRoof(level, chunk, cursor);
+        }
+        MapColor color = MapColor.NONE;
+        while (color == MapColor.NONE && cursor.getY() >= level.getMinBuildHeight()) {
+            color = chunk.getBlockState(cursor).getMapColor(chunk, cursor);
+            if (color == MapColor.NONE) {
+                cursor.move(0, -1, 0);
+            }
+        }
+        return color;
+    }
+
+    // Under a ceiling, moves down to the first air gap so that the floor below it is drawn.
+    private static void skipRoof(ServerLevel level, LevelChunk chunk,
+                                 BlockPos.MutableBlockPos cursor) {
+        cursor.setY(Math.min(cursor.getY(), level.getMinBuildHeight() + 120));
+        while (cursor.getY() > level.getMinBuildHeight() && !chunk.getBlockState(cursor).isAir()) {
+            cursor.move(0, -1, 0);
         }
     }
 
@@ -190,21 +205,28 @@ public final class RegionMonitor {
         if (index == null) {
             return;
         }
-        List<String> dimensions = new ArrayList<>();
-        for (ServerLevel other : player.server.getAllLevels()) {
-            if (RegionTracker.index(other) != null) {
-                dimensions.add(dimensionName(other));
-            }
-        }
         int shift = index.regionizer().sectionShift();
-        // Filtered by tab before the cap, so distant plots are not cut off by nearby sections.
+        Region current = level == player.serverLevel()
+            ? index.regionForChunk(player.chunkPosition()) : null;
+        List<RegionVisualizationPayload.Cell> cells = cells(player, view, level, index);
+        List<String> dimensions = dimensions(player.server);
+        NetworkManager.sendToPlayer(player, new RegionVisualizationPayload(true, shift,
+            current == null ? -1 : current.id(), index.lastParallelRegions(),
+            index.regionizer().mergeCount(), index.regionizer().splitCount(),
+            org.texboobcat.wcpu.Lang.code(), true, open, view.dimension, view.plots,
+            dimensions, cells));
+    }
+
+    // Filtered by tab before the cap, so distant plots are not cut off by nearby sections.
+    private static List<RegionVisualizationPayload.Cell> cells(ServerPlayer player, View view,
+                                                               ServerLevel level,
+                                                               LevelRegionIndex index) {
+        int shift = index.regionizer().sectionShift();
         List<RegionVisualizationPayload.Cell> cells = new ArrayList<>(
             WcpuCommand.regionCells(index).stream()
                 .filter(cell -> isPlot(cell.section(), shift) == view.plots)
                 .toList());
-        boolean here = level == player.serverLevel();
-        Region current = here ? index.regionForChunk(player.chunkPosition()) : null;
-        if (here && !view.plots) {
+        if (level == player.serverLevel() && !view.plots) {
             ChunkPos chunk = player.chunkPosition();
             long own = RegionSectionPos.fromChunk(chunk.x, chunk.z, shift);
             cells.sort(Comparator.comparingLong(cell -> {
@@ -213,13 +235,17 @@ public final class RegionMonitor {
                 return dx * dx + dz * dz;
             }));
         }
-        if (cells.size() > RegionVisualizationPayload.MAX_CELLS) {
-            cells = new ArrayList<>(cells.subList(0, RegionVisualizationPayload.MAX_CELLS));
+        return cells.size() > RegionVisualizationPayload.MAX_CELLS
+            ? cells.subList(0, RegionVisualizationPayload.MAX_CELLS) : cells;
+    }
+
+    private static List<String> dimensions(MinecraftServer server) {
+        List<String> result = new ArrayList<>();
+        for (ServerLevel level : server.getAllLevels()) {
+            if (RegionTracker.index(level) != null) {
+                result.add(dimensionName(level));
+            }
         }
-        NetworkManager.sendToPlayer(player, new RegionVisualizationPayload(true, shift,
-            current == null ? -1 : current.id(), index.lastParallelRegions(),
-            index.regionizer().mergeCount(), index.regionizer().splitCount(),
-            org.texboobcat.wcpu.Lang.code(), true, open, view.dimension, view.plots,
-            dimensions, cells));
+        return result;
     }
 }
