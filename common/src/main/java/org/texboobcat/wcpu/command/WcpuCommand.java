@@ -459,7 +459,7 @@ public final class WcpuCommand {
             for (it.unimi.dsi.fastutil.longs.LongIterator iterator = region.sections().iterator();
                  iterator.hasNext(); ) {
                 cells.add(new RegionVisualizationPayload.Cell(iterator.nextLong(), region.id(),
-                    worker, divisor, millis, region.forcedRung(), region.isolated()));
+                    worker, divisor, millis, region.forcedRung(), region.pinnedWorker()));
             }
         }
         return cells;
@@ -484,7 +484,7 @@ public final class WcpuCommand {
         return new RegionVisualizationPayload(true, index.regionizer().sectionShift(),
             currentRegion == null ? -1 : currentRegion.id(), index.lastParallelRegions(),
             index.regionizer().mergeCount(), index.regionizer().splitCount(),
-            org.texboobcat.wcpu.Lang.code(), false, false, "", false, List.of(), cells);
+            org.texboobcat.wcpu.Lang.code(), false, false, "", false, List.of(), List.of(), cells);
     }
 
     private static void drawSquare(ServerLevel level, ServerPlayer player,

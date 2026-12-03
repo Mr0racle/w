@@ -13,6 +13,7 @@ import org.texboobcat.wcpu.region.LevelRegionIndex;
 import org.texboobcat.wcpu.region.Region;
 import org.texboobcat.wcpu.region.RegionSectionPos;
 import org.texboobcat.wcpu.region.RegionTracker;
+import org.texboobcat.wcpu.region.RegionWorkers;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -27,6 +28,11 @@ public final class RegionMonitor {
     private static final int PLOT_BLOCK_THRESHOLD = 10_000_000;
     private static final long MIN_TILE_INTERVAL_TICKS = 4;
     private static final Map<UUID, View> VIEWS = new HashMap<>();
+    // Ticks between snapshots; also the window over which worker load is measured.
+    private static final int SNAPSHOT_TICKS = 20;
+    private static long[] busyBefore = new long[0];
+    private static long measuredAt;
+    private static List<Float> workerLoads = List.of();
 
     private RegionMonitor() {
     }
@@ -62,7 +68,7 @@ public final class RegionMonitor {
 
     static void tick(ServerLevel level) {
         VIEWS.keySet().removeIf(uuid -> level.getServer().getPlayerList().getPlayer(uuid) == null);
-        if (level.getGameTime() % 50 != 0) {
+        if (level.getGameTime() % SNAPSHOT_TICKS != 0) {
             return;
         }
         for (ServerPlayer player : level.players()) {
@@ -170,7 +176,7 @@ public final class RegionMonitor {
             current == null ? -1 : current.id(), index.lastParallelRegions(),
             index.regionizer().mergeCount(), index.regionizer().splitCount(),
             org.texboobcat.wcpu.Lang.code(), true, open, view.dimension, view.plots,
-            dimensions, cells));
+            dimensions, workerLoads(), cells));
     }
 
     // Filtered by tab before the cap, so distant plots are not cut off by nearby sections.
@@ -203,5 +209,26 @@ public final class RegionMonitor {
             }
         }
         return result;
+    }
+
+    // Share of the last window each worker spent in region tasks, shared by all viewers.
+    private static List<Float> workerLoads() {
+        long now = System.nanoTime();
+        int size = RegionWorkers.isRunning() ? RegionWorkers.poolSize() : 0;
+        if (size == busyBefore.length && now - measuredAt < SNAPSHOT_TICKS * 25_000_000L) {
+            return workerLoads;
+        }
+        long[] busy = new long[size];
+        List<Float> loads = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
+            busy[i] = RegionWorkers.scheduler().busyNanos(i);
+            long before = i < busyBefore.length ? busyBefore[i] : busy[i];
+            loads.add((float) Math.max(0.0, Math.min(1.0,
+                (double) (busy[i] - before) / Math.max(1L, now - measuredAt))));
+        }
+        busyBefore = busy;
+        measuredAt = now;
+        workerLoads = loads;
+        return loads;
     }
 }

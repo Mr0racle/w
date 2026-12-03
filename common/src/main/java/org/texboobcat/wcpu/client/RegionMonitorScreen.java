@@ -180,7 +180,7 @@ public final class RegionMonitorScreen extends Screen {
         // Show an empty map until the new snapshot arrives.
         this.payload = new RegionVisualizationPayload(true, this.payload.sectionShift(), -1, 0,
             0, 0, this.payload.language(), true, false, nextDimension, nextPlots,
-            this.payload.dimensions(), List.of());
+            this.payload.dimensions(), this.payload.workerLoads(), List.of());
         rebuildOwners();
         request(new long[0]);
     }
@@ -326,7 +326,7 @@ public final class RegionMonitorScreen extends Screen {
         if (this.menu == null) {
             drawHover(g, mouseX, mouseY);
         } else {
-            this.menu.draw(g, this.font, mouseX, mouseY);
+            this.menu.draw(g, this.font, mouseX, mouseY, this.payload);
         }
         if (this.editing) {
             g.renderOutline(12, MAP_TOP, right - 12, bottom - MAP_TOP, MonitorStyle.ACCENT);
@@ -579,9 +579,9 @@ public final class RegionMonitorScreen extends Screen {
         String name = "#" + c.regionId()
             + (c.regionId() == this.payload.currentRegionId() ? tr("  you", "  вы") : "");
         g.drawString(this.font, name, x + 11, top + 3, MonitorStyle.TEXT, false);
-        // Marks of what an admin has set: the pinned rate, and a diamond for an own task.
+        // Marks of what an admin has set: the pinned rate and the chosen worker.
         String marks = (c.forcedRung() >= 0 ? RegionThrottle.rungLabels().get(c.forcedRung()) : "")
-            + (c.isolated() ? " ◆" : "");
+            + (c.pinnedWorker() >= 0 ? " T" + c.pinnedWorker() : "");
         g.drawString(this.font, marks, x + 17 + this.font.width(name), top + 3,
             MonitorStyle.ACCENT, false);
         String load = String.format(Locale.ROOT, "%.1f ms", c.tickMillis());
@@ -600,10 +600,8 @@ public final class RegionMonitorScreen extends Screen {
             return;
         }
         this.selectedRegion = regionId;
-        this.menu = new MonitorMenu(regionId, this.dimension, "ru".equals(this.payload.language()),
-            (int) Math.max(4, Math.min(this.width - MonitorMenu.width() - 4, x)),
-            (int) Math.max(4, Math.min(this.height - MonitorMenu.height() - 4, y)),
-            c.forcedRung(), c.isolated());
+        this.menu = new MonitorMenu(c, this.dimension, "ru".equals(this.payload.language()));
+        this.menu.place(x, y, this.width, this.height, this.payload.workerLoads().size());
     }
 
     private void drawScrollbar(GuiGraphics g, int x, int total) {
@@ -726,7 +724,7 @@ public final class RegionMonitorScreen extends Screen {
             || !regionCells().containsKey(this.selectedRegion) || this.plots) {
             return false;
         }
-        openMenu(this.selectedRegion, mouseX - MonitorMenu.width(), mouseY);
+        openMenu(this.selectedRegion, mouseX - MonitorMenu.WIDTH, mouseY);
         return true;
     }
 
@@ -765,7 +763,7 @@ public final class RegionMonitorScreen extends Screen {
         int regionId = ordered.get(this.listScroll + row).regionId();
         // The dots at the right end of a row open the menu; the rest of the row goes there.
         if (!this.plots && mouseX >= this.width - 30) {
-            openMenu(regionId, mouseX - MonitorMenu.width(), mouseY);
+            openMenu(regionId, mouseX - MonitorMenu.WIDTH, mouseY);
         } else {
             centerOnRegion(regionId);
         }
@@ -796,7 +794,10 @@ public final class RegionMonitorScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        this.menu = null;
+        if (this.menu != null) {
+            this.menu.scroll(scrollY);
+            return true;
+        }
         if (scrollY != 0) {
             if (isInsideMap(mouseX, mouseY)) {
                 zoom(scrollY > 0 ? 1.15 : 1.0 / 1.15, mouseX, mouseY);

@@ -144,4 +144,19 @@ class RegionSchedulerTest {
             assertEquals(expected, order);
         });
     }
+
+    @Test
+    void aPinnedTaskRunsOnlyOnItsWorker() throws Exception {
+        withScheduler(3, 3, scheduler -> {
+            Set<String> threads = ConcurrentHashMap.newKeySet();
+            List<Runnable> tasks = new ArrayList<>();
+            int[] targets = new int[30];
+            for (int i = 0; i < targets.length; i++) {
+                targets[i] = 2;
+                tasks.add(() -> threads.add(Thread.currentThread().getName()));
+            }
+            scheduler.runAllAndWait(tasks, targets);
+            assertEquals(Set.of("wcpu-region-2"), threads);
+        });
+    }
 }

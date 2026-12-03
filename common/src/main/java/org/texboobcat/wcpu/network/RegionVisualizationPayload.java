@@ -14,7 +14,8 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
                                          int parallelRegions, long merges, long splits,
                                          String language, boolean monitor, boolean openMonitor,
                                          String dimension, boolean plots,
-                                         List<String> dimensions, List<Cell> cells) implements CustomPacketPayload {
+                                         List<String> dimensions, List<Float> workerLoads,
+                                         List<Cell> cells) implements CustomPacketPayload {
 
     public static final int MAX_CELLS = 1024;
     public static final Type<RegionVisualizationPayload> TYPE = new Type<>(
@@ -25,6 +26,7 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
     public RegionVisualizationPayload {
         language = "ru".equalsIgnoreCase(language) ? "ru" : "en";
         dimensions = List.copyOf(dimensions);
+        workerLoads = List.copyOf(workerLoads);
         cells = List.copyOf(cells);
         if (cells.size() > MAX_CELLS) {
             throw new IllegalArgumentException("too many visualization cells: " + cells.size());
@@ -33,7 +35,7 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
 
     public static RegionVisualizationPayload disabled() {
         return new RegionVisualizationPayload(false, 0, -1, 0, 0, 0, "en", false, false, "", false,
-            List.of(), List.of());
+            List.of(), List.of(), List.of());
     }
 
     private void write(RegistryFriendlyByteBuf buffer) {
@@ -49,6 +51,7 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
         buffer.writeUtf(this.dimension);
         buffer.writeBoolean(this.plots);
         buffer.writeCollection(this.dimensions, (out, name) -> out.writeUtf(name));
+        buffer.writeCollection(this.workerLoads, (out, load) -> out.writeFloat(load));
         buffer.writeVarInt(this.cells.size());
         for (Cell cell : this.cells) {
             buffer.writeLong(cell.section());
@@ -57,7 +60,7 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
             buffer.writeVarInt(cell.tickDivisor());
             buffer.writeFloat(cell.tickMillis());
             buffer.writeByte(cell.forcedRung());
-            buffer.writeBoolean(cell.isolated());
+            buffer.writeByte(cell.pinnedWorker());
         }
     }
 
@@ -74,6 +77,7 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
         String dimension = buffer.readUtf();
         boolean plots = buffer.readBoolean();
         List<String> dimensions = buffer.readList(in -> in.readUtf());
+        List<Float> workerLoads = buffer.readList(in -> in.readFloat());
         int count = buffer.readVarInt();
         if (count < 0 || count > MAX_CELLS) {
             throw new IllegalArgumentException("invalid visualization cell count: " + count);
@@ -82,11 +86,11 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
         for (int i = 0; i < count; i++) {
             cells.add(new Cell(buffer.readLong(), buffer.readVarInt(), buffer.readVarInt() - 1,
                 buffer.readVarInt(), buffer.readFloat(), buffer.readByte(),
-                buffer.readBoolean()));
+                buffer.readByte()));
         }
         return new RegionVisualizationPayload(enabled, sectionShift, currentRegionId,
             parallelRegions, merges, splits, language, monitor, openMonitor,
-            dimension, plots, dimensions, cells);
+            dimension, plots, dimensions, workerLoads, cells);
     }
 
     @Override
@@ -95,6 +99,6 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
     }
 
     public record Cell(long section, int regionId, int workerIndex, int tickDivisor,
-                       float tickMillis, int forcedRung, boolean isolated) {
+                       float tickMillis, int forcedRung, int pinnedWorker) {
     }
 }

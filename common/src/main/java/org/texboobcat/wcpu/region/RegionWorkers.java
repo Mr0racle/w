@@ -96,9 +96,14 @@ public final class RegionWorkers {
     // be given one every tick. The staged mode below cannot do this: with a barrier, one slow
     // region holds the whole server, which is measurably worse than ticking serially.
     public static void submit(Runnable task, java.util.function.Consumer<Throwable> onFailure) {
+        submit(-1, task, onFailure);
+    }
+
+    private static void submit(int worker, Runnable task,
+                               java.util.function.Consumer<Throwable> onFailure) {
         TASKS.started();
         try {
-            scheduler.execute(() -> {
+            scheduler.execute(worker, () -> {
                 try {
                     task.run();
                 } finally {
@@ -182,8 +187,17 @@ public final class RegionWorkers {
             runSerial(tasks);
             return;
         }
+        runOnPool(tasks, null);
+    }
+
+    private static void runOnPool(List<Runnable> tasks, int[] targets) {
+        // A single group (everything packed together) needs no hand-off to a worker.
+        if (targets != null && tasks.size() == 1 && targets[0] < 0) {
+            runSerial(tasks);
+            return;
+        }
         try {
-            scheduler.runAllAndWait(tasks);
+            scheduler.runAllAndWait(tasks, targets);
         } catch (IllegalStateException e) {
             Throwable cause = e.getCause();
             if (cause == null) {
@@ -219,25 +233,29 @@ public final class RegionWorkers {
             runAllAndWait(work);
             return;
         }
-        runAllAndWait(groupByLoad(planner, tasks));
-    }
-
-    private static List<Runnable> groupByLoad(LoadBalancePlanner planner, List<PlannedTask> tasks) {
         List<List<PlannedTask>> groups = planGroups(planner, tasks);
         List<Runnable> grouped = new ArrayList<>(groups.size());
-        for (List<PlannedTask> group : groups) {
-            grouped.add(asTask(group));
+        int[] targets = new int[groups.size()];
+        for (int i = 0; i < targets.length; i++) {
+            grouped.add(asTask(groups.get(i)));
+            targets[i] = target(groups.get(i));
         }
-        return grouped;
+        runOnPool(grouped, targets);
     }
 
-    // Isolated regions come first, each alone; the rest are balanced as usual.
+    // The worker an admin chose, which only a region planned alone can have.
+    private static int target(List<PlannedTask> group) {
+        Region region = group.size() == 1 ? group.get(0).region() : null;
+        return region == null ? -1 : region.pinnedWorker();
+    }
+
+    // Pinned regions come first, each alone; the rest are balanced as usual.
     private static List<List<PlannedTask>> planGroups(LoadBalancePlanner planner,
                                                       List<PlannedTask> tasks) {
         List<List<PlannedTask>> groups = new ArrayList<>();
         List<PlannedTask> shared = new ArrayList<>(tasks.size());
         for (PlannedTask task : tasks) {
-            if (task.region() != null && task.region().isolated()) {
+            if (task.region() != null && task.region().pinnedWorker() >= 0) {
                 groups.add(List.of(task));
             } else {
                 shared.add(task);
@@ -300,7 +318,7 @@ public final class RegionWorkers {
                                      java.util.function.Consumer<Region> onSubmitFailure) {
         for (List<PlannedTask> group : planGroups(planner, tasks)) {
             try {
-                submit(asTask(group), onFailure);
+                submit(target(group), asTask(group), onFailure);
             } catch (RuntimeException e) {
                 for (PlannedTask task : group) {
                     onSubmitFailure.accept(task.region());

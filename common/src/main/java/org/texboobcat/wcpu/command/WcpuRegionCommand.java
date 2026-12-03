@@ -17,13 +17,15 @@ import org.texboobcat.wcpu.region.Region;
 import org.texboobcat.wcpu.region.RegionPins;
 import org.texboobcat.wcpu.region.RegionSectionPos;
 import org.texboobcat.wcpu.region.RegionTracker;
+import org.texboobcat.wcpu.region.RegionWorkers;
 
-// /wcpu region <id> isolate on|off   give the region its own task, started before the others
+// /wcpu region <id> worker <n|auto>  run the region only on that worker thread, in its own task
 // /wcpu region <id> tp               teleport to the middle of the region
 // The id is looked up in the level of the command source ("execute in <dim> run ...").
 final class WcpuRegionCommand {
 
     private static final String REGION = "region";
+    private static final String WORKER = "worker";
 
     private WcpuRegionCommand() {
     }
@@ -31,9 +33,10 @@ final class WcpuRegionCommand {
     static LiteralArgumentBuilder<CommandSourceStack> node() {
         return Commands.literal(REGION)
             .then(Commands.argument(REGION, IntegerArgumentType.integer(0))
-                .then(Commands.literal("isolate")
-                    .then(Commands.literal("on").executes(ctx -> isolate(ctx, true)))
-                    .then(Commands.literal("off").executes(ctx -> isolate(ctx, false))))
+                .then(Commands.literal(WORKER)
+                    .then(Commands.literal("auto").executes(ctx -> worker(ctx, -1)))
+                    .then(Commands.argument(WORKER, IntegerArgumentType.integer(0))
+                        .executes(ctx -> worker(ctx, IntegerArgumentType.getInteger(ctx, WORKER)))))
                 .then(Commands.literal("tp").executes(WcpuRegionCommand::teleport)));
     }
 
@@ -43,17 +46,23 @@ final class WcpuRegionCommand {
             : index.regionizer().regionForId(IntegerArgumentType.getInteger(ctx, REGION));
     }
 
-    private static int isolate(CommandContext<CommandSourceStack> ctx, boolean on) {
+    private static int worker(CommandContext<CommandSourceStack> ctx, int worker) {
         CommandSourceStack source = ctx.getSource();
         Region region = region(ctx);
         if (region == null) {
             return fail(source);
         }
+        if (worker >= RegionWorkers.poolSize()) {
+            WcpuReport.send(source, WcpuReport.text("✘ " + Lang.f("There are only %d workers (0-%d).",
+                RegionWorkers.poolSize(), RegionWorkers.poolSize() - 1), ChatFormatting.RED));
+            return 0;
+        }
         RegionPins.of(source.getLevel())
-            .setIsolated(RegionTracker.index(source.getLevel()), region, on);
-        WcpuReport.send(source, WcpuReport.text(Lang.f(on
-            ? "✔ Region #%d now runs as its own task." : "✔ Region #%d shares tasks again.",
-            region.id()), ChatFormatting.GREEN));
+            .setWorker(RegionTracker.index(source.getLevel()), region, worker);
+        WcpuReport.send(source, WcpuReport.text(worker < 0
+            ? Lang.f("✔ Region #%d runs on any worker again.", region.id())
+            : Lang.f("✔ Region #%d now runs only on worker T%d.", region.id(), worker),
+            ChatFormatting.GREEN));
         return 1;
     }
 

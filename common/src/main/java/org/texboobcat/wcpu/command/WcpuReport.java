@@ -392,7 +392,6 @@ final class WcpuReport {
                 text(String.valueOf(Runtime.getRuntime().availableProcessors()), ChatFormatting.WHITE)))
             .append(sep()).append(label("in flight", text(String.valueOf(RegionWorkers.activeTasks()), ChatFormatting.WHITE))));
         if (RegionWorkers.scheduler() != null) {
-            send(source, label("Steals", text(String.valueOf(RegionWorkers.scheduler().stealCount()), ChatFormatting.WHITE)));
         }
         send(source, text("/wcpu workers <N|all|auto>", ChatFormatting.DARK_GRAY));
         return RegionWorkers.poolSize();

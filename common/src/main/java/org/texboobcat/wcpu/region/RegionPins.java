@@ -31,8 +31,8 @@ public final class RegionPins extends SavedData {
     // Regions this store changed, so that it never resets settings made by anything else.
     private final Set<Region> applied = Collections.newSetFromMap(new IdentityHashMap<>());
 
-    // rung -1 means no fixed rate.
-    private record Pin(Set<Long> chunks, int rung, boolean isolated) {
+    // -1 means no fixed rate, or no chosen worker.
+    private record Pin(Set<Long> chunks, int rung, int worker) {
     }
 
     public static RegionPins of(ServerLevel level) {
@@ -40,15 +40,15 @@ public final class RegionPins extends SavedData {
     }
 
     public void setRung(LevelRegionIndex index, Region region, int rung) {
-        change(index, region, rung, region.isolated());
+        change(index, region, rung, region.pinnedWorker());
     }
 
-    public void setIsolated(LevelRegionIndex index, Region region, boolean isolated) {
-        change(index, region, region.forcedRung(), isolated);
+    public void setWorker(LevelRegionIndex index, Region region, int worker) {
+        change(index, region, region.forcedRung(), worker);
     }
 
     // Replaces every pin touching the region by one that covers them all and the region itself.
-    private void change(LevelRegionIndex index, Region region, int rung, boolean isolated) {
+    private void change(LevelRegionIndex index, Region region, int rung, int worker) {
         int shift = index.regionizer().sectionShift();
         Set<Long> chunks = new LinkedHashSet<>();
         this.pins.removeIf(pin -> {
@@ -63,11 +63,11 @@ public final class RegionPins extends SavedData {
             chunks.add(ChunkPos.asLong(RegionSectionPos.x(section) << shift,
                 RegionSectionPos.z(section) << shift));
         }
-        if (rung >= 0 || isolated) {
-            this.pins.add(new Pin(chunks, rung, isolated));
+        if (rung >= 0 || worker >= 0) {
+            this.pins.add(new Pin(chunks, rung, worker));
         }
         setDirty();
-        set(region, rung, isolated);
+        set(region, rung, worker);
         this.applied.add(region);
     }
 
@@ -81,27 +81,27 @@ public final class RegionPins extends SavedData {
             for (long chunk : pin.chunks()) {
                 Region region = index.regionizer().regionForChunkLong(chunk);
                 if (region != null) {
-                    int[] values = wanted.computeIfAbsent(region, key -> new int[] {-1, 0});
+                    int[] values = wanted.computeIfAbsent(region, key -> new int[] {-1, -1});
                     values[0] = Math.max(values[0], pin.rung());
-                    values[1] |= pin.isolated() ? 1 : 0;
+                    values[1] = Math.max(values[1], pin.worker());
                 }
             }
         }
         this.applied.removeIf(region -> {
             if (!wanted.containsKey(region)) {
-                set(region, -1, false);
+                set(region, -1, -1);
                 return true;
             }
             return false;
         });
         wanted.forEach((region, values) -> {
-            set(region, values[0], values[1] != 0);
+            set(region, values[0], values[1]);
             this.applied.add(region);
         });
     }
 
-    private static void set(Region region, int rung, boolean isolated) {
-        region.setIsolated(isolated);
+    private static void set(Region region, int rung, int worker) {
+        region.setPinnedWorker(worker);
         if (region.forcedRung() == rung) {
             return;
         }
@@ -117,7 +117,7 @@ public final class RegionPins extends SavedData {
     public int clear() {
         int removed = this.pins.size();
         this.pins.clear();
-        this.applied.forEach(region -> set(region, -1, false));
+        this.applied.forEach(region -> set(region, -1, -1));
         this.applied.clear();
         setDirty();
         return removed;
@@ -132,7 +132,7 @@ public final class RegionPins extends SavedData {
             for (long chunk : entry.getLongArray("chunks")) {
                 chunks.add(chunk);
             }
-            result.pins.add(new Pin(chunks, entry.getInt("rung"), entry.getBoolean("isolated")));
+            result.pins.add(new Pin(chunks, entry.getInt("rung"), entry.contains("worker") ? entry.getInt("worker") : -1));
         }
         return result;
     }
@@ -144,7 +144,7 @@ public final class RegionPins extends SavedData {
             CompoundTag entry = new CompoundTag();
             entry.putLongArray("chunks", pin.chunks().stream().mapToLong(Long::longValue).toArray());
             entry.putInt("rung", pin.rung());
-            entry.putBoolean("isolated", pin.isolated());
+            entry.putInt("worker", pin.worker());
             list.add(entry);
         }
         tag.put("pins", list);
