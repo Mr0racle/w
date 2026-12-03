@@ -601,7 +601,7 @@ public final class RegionMonitorScreen extends Screen {
         }
         this.selectedRegion = regionId;
         this.menu = new MonitorMenu(c, this.dimension, "ru".equals(this.payload.language()));
-        this.menu.place(x, y, this.width, this.height, this.payload.workerLoads().size());
+        this.menu.place((int) x, (int) y, this.width, this.height, this.payload.workerLoads().size());
     }
 
     private void drawScrollbar(GuiGraphics g, int x, int total) {
