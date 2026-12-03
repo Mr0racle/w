@@ -3,6 +3,7 @@ package org.texboobcat.wcpu.client;
 import dev.architectury.event.events.client.ClientGuiEvent;
 import dev.architectury.networking.NetworkManager;
 import net.minecraft.client.Minecraft;
+import org.texboobcat.wcpu.network.MapTilesPayload;
 import org.texboobcat.wcpu.network.RegionVisualizationPayload;
 
 public final class WcpuClient {
@@ -21,6 +22,13 @@ public final class WcpuClient {
         NetworkManager.registerReceiver(NetworkManager.Side.S2C,
             RegionVisualizationPayload.TYPE, RegionVisualizationPayload.STREAM_CODEC,
             (payload, context) -> context.queue(() -> accept(payload)));
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C,
+            MapTilesPayload.TYPE, MapTilesPayload.STREAM_CODEC,
+            (payload, context) -> context.queue(() -> {
+                if (Minecraft.getInstance().screen instanceof RegionMonitorScreen monitor) {
+                    monitor.accept(payload);
+                }
+            }));
         ClientGuiEvent.RENDER_HUD.register((graphics, tickDelta) ->
             RegionOverlay.renderHud(graphics));
     }

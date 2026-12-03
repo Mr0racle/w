@@ -13,7 +13,8 @@ import java.util.List;
 public record RegionVisualizationPayload(boolean enabled, int sectionShift, int currentRegionId,
                                          int parallelRegions, long merges, long splits,
                                          String language, boolean monitor, boolean openMonitor,
-                                         List<Cell> cells) implements CustomPacketPayload {
+                                         String dimension, boolean plots,
+                                         List<String> dimensions, List<Cell> cells) implements CustomPacketPayload {
 
     public static final int MAX_CELLS = 1024;
     public static final Type<RegionVisualizationPayload> TYPE = new Type<>(
@@ -23,6 +24,7 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
 
     public RegionVisualizationPayload {
         language = "ru".equalsIgnoreCase(language) ? "ru" : "en";
+        dimensions = List.copyOf(dimensions);
         cells = List.copyOf(cells);
         if (cells.size() > MAX_CELLS) {
             throw new IllegalArgumentException("too many visualization cells: " + cells.size());
@@ -30,7 +32,8 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
     }
 
     public static RegionVisualizationPayload disabled() {
-        return new RegionVisualizationPayload(false, 0, -1, 0, 0, 0, "en", false, false, List.of());
+        return new RegionVisualizationPayload(false, 0, -1, 0, 0, 0, "en", false, false, "", false,
+            List.of(), List.of());
     }
 
     private void write(RegistryFriendlyByteBuf buffer) {
@@ -43,6 +46,9 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
         buffer.writeUtf(this.language, 2);
         buffer.writeBoolean(this.monitor);
         buffer.writeBoolean(this.openMonitor);
+        buffer.writeUtf(this.dimension);
+        buffer.writeBoolean(this.plots);
+        buffer.writeCollection(this.dimensions, (out, name) -> out.writeUtf(name));
         buffer.writeVarInt(this.cells.size());
         for (Cell cell : this.cells) {
             buffer.writeLong(cell.section());
@@ -63,6 +69,9 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
         String language = buffer.readUtf(2);
         boolean monitor = buffer.readBoolean();
         boolean openMonitor = buffer.readBoolean();
+        String dimension = buffer.readUtf();
+        boolean plots = buffer.readBoolean();
+        List<String> dimensions = buffer.readList(in -> in.readUtf());
         int count = buffer.readVarInt();
         if (count < 0 || count > MAX_CELLS) {
             throw new IllegalArgumentException("invalid visualization cell count: " + count);
@@ -73,7 +82,8 @@ public record RegionVisualizationPayload(boolean enabled, int sectionShift, int 
                 buffer.readVarInt(), buffer.readFloat()));
         }
         return new RegionVisualizationPayload(enabled, sectionShift, currentRegionId,
-            parallelRegions, merges, splits, language, monitor, openMonitor, cells);
+            parallelRegions, merges, splits, language, monitor, openMonitor,
+            dimension, plots, dimensions, cells);
     }
 
     @Override

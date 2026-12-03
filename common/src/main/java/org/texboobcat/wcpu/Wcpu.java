@@ -32,6 +32,8 @@ public final class Wcpu {
         }
         initialized = true;
 
+        WcpuNetwork.registerRequestReceiver();
+
         if (Platform.getEnvironment() == Env.SERVER) {
             WcpuNetwork.registerServerPayload();
         }

@@ -36,7 +36,6 @@ public final class WcpuCommand {
 
     private static final int MAX_REGIONS_SHOWN = 8;
     private static final Set<UUID> VISUALIZERS = new HashSet<>();
-    private static final Set<UUID> MONITORS = new HashSet<>();
     private static final DustParticleOptions CHUNK_PARTICLE = new DustParticleOptions(
         new Vector3f(1.0F, 1.0F, 1.0F), 2.0F);
     private static final DustParticleOptions IDLE_PARTICLE = dust(0.45F, 0.45F, 0.45F);
@@ -360,10 +359,7 @@ public final class WcpuCommand {
         if (VISUALIZERS.remove(player.getUUID())) {
             NetworkManager.sendToPlayer(player, RegionVisualizationPayload.disabled());
         }
-        MONITORS.add(player.getUUID());
-        ChunkPos chunk = player.chunkPosition();
-        Region region = index.regionForChunk(chunk);
-        NetworkManager.sendToPlayer(player, visualizationSnapshot(index, chunk, region, true, true));
+        RegionMonitor.open(player);
         return 1;
     }
 
@@ -377,10 +373,10 @@ public final class WcpuCommand {
         throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();
         if (enabled) {
-            MONITORS.remove(player.getUUID());
+            RegionMonitor.close(player.getUUID());
             VISUALIZERS.add(player.getUUID());
         } else {
-            MONITORS.remove(player.getUUID());
+            RegionMonitor.close(player.getUUID());
             VISUALIZERS.remove(player.getUUID());
             player.displayClientMessage(Component.empty(), true);
             if (NetworkManager.canPlayerReceive(player, RegionVisualizationPayload.TYPE)) {
@@ -398,26 +394,18 @@ public final class WcpuCommand {
 
     // Modded clients get the GPU overlay; unmodified clients retain native particles.
     public static void tickVisualization(ServerLevel level) {
-        if ((VISUALIZERS.isEmpty() && MONITORS.isEmpty()) || level.getGameTime() % 5 != 0) {
+        if (!RegionMonitor.empty()) {
+            RegionMonitor.tick(level);
+        }
+        if (VISUALIZERS.isEmpty() || level.getGameTime() % 5 != 0) {
             return;
         }
-        MONITORS.removeIf(uuid -> level.getServer().getPlayerList().getPlayer(uuid) == null);
         LevelRegionIndex index = RegionTracker.index(level);
         if (index == null) {
             return;
         }
-        boolean monitorDue = level.getGameTime() % 50 == 0;
         for (ServerPlayer player : level.players()) {
-            UUID playerId = player.getUUID();
-            if (MONITORS.contains(playerId)) {
-                if (!monitorDue) {
-                    continue;
-                }
-                ChunkPos chunk = player.chunkPosition();
-                Region region = index.regionForChunk(chunk);
-                NetworkManager.sendToPlayer(player,
-                    visualizationSnapshot(index, chunk, region, true, false));
-            } else if (VISUALIZERS.contains(playerId)) {
+            if (VISUALIZERS.contains(player.getUUID())) {
                 visualize(index, player);
             }
         }
@@ -428,7 +416,7 @@ public final class WcpuCommand {
         Region region = index.regionForChunk(chunk);
         boolean gpuOverlay = NetworkManager.canPlayerReceive(player, RegionVisualizationPayload.TYPE);
         if (gpuOverlay) {
-            NetworkManager.sendToPlayer(player, visualizationSnapshot(index, chunk, region, false, false));
+            NetworkManager.sendToPlayer(player, visualizationSnapshot(index, chunk, region));
         }
         if (region == null) {
             player.displayClientMessage(Component.literal(String.format(
@@ -461,11 +449,7 @@ public final class WcpuCommand {
             region.id(), region.lastWorkerIndex(), chunk.x, chunk.z, region.rateLabel())), true);
     }
 
-    private static RegionVisualizationPayload visualizationSnapshot(LevelRegionIndex index,
-                                                                     ChunkPos playerChunk,
-                                                                     Region currentRegion,
-                                                                     boolean monitor,
-                                                                     boolean openMonitor) {
+    static List<RegionVisualizationPayload.Cell> regionCells(LevelRegionIndex index) {
         List<RegionVisualizationPayload.Cell> cells = new ArrayList<>();
         for (Region region : index.regionizer().regions()) {
             int worker = region.lastWorkerIndex();
@@ -477,6 +461,13 @@ public final class WcpuCommand {
                     worker, divisor, millis));
             }
         }
+        return cells;
+    }
+
+    private static RegionVisualizationPayload visualizationSnapshot(LevelRegionIndex index,
+                                                                     ChunkPos playerChunk,
+                                                                     Region currentRegion) {
+        List<RegionVisualizationPayload.Cell> cells = regionCells(index);
         long playerCell = RegionSectionPos.fromChunk(playerChunk.x, playerChunk.z,
             index.regionizer().sectionShift());
         int playerCellX = RegionSectionPos.x(playerCell);
@@ -492,7 +483,7 @@ public final class WcpuCommand {
         return new RegionVisualizationPayload(true, index.regionizer().sectionShift(),
             currentRegion == null ? -1 : currentRegion.id(), index.lastParallelRegions(),
             index.regionizer().mergeCount(), index.regionizer().splitCount(),
-            org.texboobcat.wcpu.Lang.code(), monitor, openMonitor, cells);
+            org.texboobcat.wcpu.Lang.code(), false, false, "", false, List.of(), cells);
     }
 
     private static void drawSquare(ServerLevel level, ServerPlayer player,
