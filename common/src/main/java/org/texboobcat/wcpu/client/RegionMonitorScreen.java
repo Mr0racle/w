@@ -669,33 +669,51 @@ public final class RegionMonitorScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (this.menu != null) {
-            if (!this.menu.click(mouseX, mouseY)) {
-                this.menu = null;
-            }
+        if (handleMenuClick(mouseX, mouseY)) {
             return true;
         }
-        if (button == 1 && isInsideMap(mouseX, mouseY)) {
-            Integer owner = ownerAt(mouseX, mouseY);
-            if (owner != null) {
-                openMenu(owner, mouseX, mouseY);
-            }
+        if (handleRegionContextClick(mouseX, mouseY, button)) {
             return true;
         }
         if (button == 0 && clickCardMenu(mouseX, mouseY)) {
             return true;
         }
+        if (handleLeftClick(mouseX, mouseY, button)) {
+            return true;
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    private boolean handleMenuClick(double mouseX, double mouseY) {
+        if (this.menu == null) {
+            return false;
+        }
+        if (!this.menu.click(mouseX, mouseY)) {
+            this.menu = null;
+        }
+        return true;
+    }
+
+    private boolean handleRegionContextClick(double mouseX, double mouseY, int button) {
+        if (button != 1 || !isInsideMap(mouseX, mouseY)) {
+            return false;
+        }
+        Integer owner = ownerAt(mouseX, mouseY);
+        if (owner != null) {
+            openMenu(owner, mouseX, mouseY);
+        }
+        return true;
+    }
+
+    private boolean handleLeftClick(double mouseX, double mouseY, int button) {
         if (button != 0) {
-            return super.mouseClicked(mouseX, mouseY, button);
+            return false;
         }
         if (isInsideMap(mouseX, mouseY)) {
             pickOnMap(mouseX, mouseY);
             return true;
         }
-        if (clickTopBar(mouseX, mouseY) || clickList(mouseX, mouseY)) {
-            return true;
-        }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return clickTopBar(mouseX, mouseY) || clickList(mouseX, mouseY);
     }
 
     private Integer ownerAt(double mouseX, double mouseY) {

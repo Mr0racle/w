@@ -65,8 +65,23 @@ final class WcpuRegionCommand {
             return fail(source);
         }
         ServerLevel level = source.getLevel();
+        ChunkPos target = nearestLoadedChunk(level, region);
+        if (target == null) {
+            return fail(source);
+        }
+        if (needsCreativeUnderCeiling(level, player)) {
+            return rejectCeilingTeleport(source);
+        }
+        teleportToChunk(level, player, target);
+        return 1;
+    }
+
+    private static ChunkPos nearestLoadedChunk(ServerLevel level, Region region) {
         int shift = RegionTracker.index(level).regionizer().sectionShift();
         long[] sections = region.sections().toLongArray();
+        if (sections.length == 0) {
+            return null;
+        }
         double meanX = 0, meanZ = 0;
         for (long section : sections) {
             meanX += (double) RegionSectionPos.x(section) / sections.length;
@@ -85,21 +100,26 @@ final class WcpuRegionCommand {
                 bestDistance = distance;
             }
         }
-        if (best == null) {
-            return fail(source);
-        }
-        int x = best.getMiddleBlockX(), z = best.getMiddleBlockZ();
+        return best;
+    }
+
+    private static boolean needsCreativeUnderCeiling(ServerLevel level, ServerPlayer player) {
+        return level.dimensionType().hasCeiling() && !player.isSpectator() && !player.isCreative();
+    }
+
+    private static int rejectCeilingTeleport(CommandSourceStack source) {
+        WcpuReport.send(source, WcpuReport.text("✘ "
+            + Lang.t("Teleporting under a ceiling needs creative or spectator mode."),
+            ChatFormatting.RED));
+        return 0;
+    }
+
+    private static void teleportToChunk(ServerLevel level, ServerPlayer player, ChunkPos target) {
+        int x = target.getMiddleBlockX(), z = target.getMiddleBlockZ();
         // Under a ceiling the surface is the roof and no height is known to be free.
-        if (level.dimensionType().hasCeiling() && !player.isSpectator() && !player.isCreative()) {
-            WcpuReport.send(source, WcpuReport.text("✘ "
-                + Lang.t("Teleporting under a ceiling needs creative or spectator mode."),
-                ChatFormatting.RED));
-            return 0;
-        }
         double y = level.dimensionType().hasCeiling() ? player.getY()
-            : level.getChunk(best.x, best.z).getHeight(Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) + 1;
+            : level.getChunk(target.x, target.z).getHeight(Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) + 1;
         player.teleportTo(level, x + 0.5, y, z + 0.5, player.getYRot(), player.getXRot());
-        return 1;
     }
 
     private static int fail(CommandSourceStack source) {
