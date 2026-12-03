@@ -1,14 +1,11 @@
 package org.texboobcat.wcpu.command;
 
 import dev.architectury.networking.NetworkManager;
-import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.level.material.MapColor;
 import org.texboobcat.wcpu.network.MapTilesPayload;
 import org.texboobcat.wcpu.network.MonitorRequestPayload;
 import org.texboobcat.wcpu.network.RegionVisualizationPayload;
@@ -38,6 +35,7 @@ public final class RegionMonitor {
         private String dimension;
         private boolean plots;
         private long lastTiles = Long.MIN_VALUE / 2;
+        private volatile boolean reading;
 
         private View(String dimension) {
             this.dimension = dimension;
@@ -96,87 +94,35 @@ public final class RegionMonitor {
 
     private static void sendTiles(ServerPlayer player, View view, ServerLevel level, long[] chunks) {
         long now = player.server.getTickCount();
-        LevelRegionIndex index = RegionTracker.index(level);
-        if (index == null || chunks.length == 0 || now - view.lastTiles < MIN_TILE_INTERVAL_TICKS) {
+        if (chunks.length == 0 || now - view.lastTiles < MIN_TILE_INTERVAL_TICKS) {
             return;
         }
         view.lastTiles = now;
+        LevelRegionIndex index = RegionTracker.index(level);
         List<MapTilesPayload.Tile> tiles = new ArrayList<>();
+        List<ChunkPos> unloaded = new ArrayList<>();
         for (long packed : chunks) {
             ChunkPos pos = new ChunkPos(packed);
-            // Only chunks that belong to a region, and never a load or a wait.
-            byte[] colors = index.regionForChunk(pos) == null ? null : sample(level, pos);
-            if (colors != null) {
-                tiles.add(new MapTilesPayload.Tile(packed, colors));
+            // Plot chunks are only shown while they belong to a region.
+            if (view.plots && (index == null || index.regionForChunk(pos) == null)) {
+                continue;
+            }
+            LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
+            MapTilesPayload.Tile tile = chunk == null ? null : MonitorTiles.loaded(level, chunk);
+            if (tile != null) {
+                tiles.add(tile);
+            } else if (chunk == null && !view.plots) {
+                unloaded.add(pos);
             }
         }
         if (!tiles.isEmpty()) {
             NetworkManager.sendToPlayer(player, new MapTilesPayload(view.dimension, tiles));
         }
-    }
-
-    // A region may be ticking while its chunk is read. Waiting for it would slow exactly the
-    // region being inspected, so a failed read just drops the tile and the client asks again.
-    private static byte[] sample(ServerLevel level, ChunkPos pos) {
-        try {
-            LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
-            return chunk == null ? null : colors(level, chunk);
-        } catch (RuntimeException exception) {
-            return null;
-        }
-    }
-
-    private static byte[] colors(ServerLevel level, LevelChunk chunk) {
-        int side = MapTilesPayload.SIDE;
-        int step = 16 / side;
-        byte[] colors = new byte[side * side * 2];
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        for (int x = 0; x < side; x++) {
-            int north = Integer.MIN_VALUE;
-            for (int z = 0; z < side; z++) {
-                MapColor color = surface(level, chunk, cursor, x * step, z * step);
-                int height = cursor.getY();
-                int offset = (z * side + x) * 2;
-                colors[offset] = (byte) color.id;
-                colors[offset + 1] = shade(north, height);
-                north = height;
-            }
-        }
-        return colors;
-    }
-
-    private static byte shade(int north, int height) {
-        if (north == Integer.MIN_VALUE || height == north) {
-            return 1;
-        }
-        return (byte) (height > north ? 2 : 0);
-    }
-
-    // Leaves the cursor on the block whose colour is returned.
-    private static MapColor surface(ServerLevel level, LevelChunk chunk,
-                                    BlockPos.MutableBlockPos cursor, int localX, int localZ) {
-        int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, localX, localZ);
-        cursor.set(chunk.getPos().getMinBlockX() + localX, y,
-            chunk.getPos().getMinBlockZ() + localZ);
-        if (level.dimensionType().hasCeiling()) {
-            skipRoof(level, chunk, cursor);
-        }
-        MapColor color = MapColor.NONE;
-        while (color == MapColor.NONE && cursor.getY() >= level.getMinBuildHeight()) {
-            color = chunk.getBlockState(cursor).getMapColor(chunk, cursor);
-            if (color == MapColor.NONE) {
-                cursor.move(0, -1, 0);
-            }
-        }
-        return color;
-    }
-
-    // Under a ceiling, moves down to the first air gap so that the floor below it is drawn.
-    private static void skipRoof(ServerLevel level, LevelChunk chunk,
-                                 BlockPos.MutableBlockPos cursor) {
-        cursor.setY(Math.min(cursor.getY(), level.getMinBuildHeight() + 120));
-        while (cursor.getY() > level.getMinBuildHeight() && !chunk.getBlockState(cursor).isAir()) {
-            cursor.move(0, -1, 0);
+        // One disk batch at a time per viewer; the client asks again for what is skipped.
+        if (!view.reading && !unloaded.isEmpty()) {
+            view.reading = true;
+            MonitorTiles.saved(player, level, view.dimension, unloaded)
+                .whenComplete((done, failure) -> view.reading = false);
         }
     }
 

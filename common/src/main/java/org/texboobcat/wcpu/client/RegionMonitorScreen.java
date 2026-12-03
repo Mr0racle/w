@@ -7,7 +7,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.material.MapColor;
 import org.texboobcat.wcpu.network.MapTilesPayload;
 import org.texboobcat.wcpu.network.MonitorRequestPayload;
 import org.texboobcat.wcpu.network.RegionVisualizationPayload;
@@ -22,32 +21,28 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
+import java.util.stream.Stream;
 
 /** Full-screen, client-only view of the last server-published region snapshot. */
 public final class RegionMonitorScreen extends Screen {
 
-    private static final int SIDEBAR_WIDTH = 196;
-    private static final int BACKGROUND = 0xFF11151B;
-    private static final int PANEL = 0xE0192029;
-    private static final int BUTTON = 0xFF293440;
-    private static final int BUTTON_ACTIVE = 0xFF45607A;
-    private static final int BORDER = 0xFF35404D;
-    private static final int TEXT = 0xFFE5EAF0;
-    private static final int MUTED = 0xFF9AA6B4;
+    private static final int SIDEBAR_WIDTH = 180;
     // Pixels per section. The camera never fits all sections at once.
     private static final double DEFAULT_CELL = 32.0;
-    private static final double MIN_CELL = 4.0;
+    private static final double MIN_CELL = 12.0;
     private static final double MAX_CELL = 256.0;
-    private static final int LIST_ROW = 14;
+    private static final int LIST_ROW = 15;
     private static final int MAP_TOP = 34;
-    private static final int LIST_TOP = 174;
+    private static final int LIST_TOP = 136;
     // Client ticks before an old tile is requested again, and before a lost request is retried.
     private static final long TILE_REFRESH = 200;
     private static final long TILE_RETRY = 40;
 
     private RegionVisualizationPayload payload;
     private final Map<Long, Integer> ownerBySection = new HashMap<>();
-    private final Map<Long, Tile> tiles = new HashMap<>();
+    private final MonitorTerrain terrain = new MonitorTerrain();
+    // Client tick at which each map chunk last arrived.
+    private final Map<Long, Long> received = new HashMap<>();
     private final Map<Long, Long> requested = new HashMap<>();
     private final String homeDimension;
     // The tab and dimension asked for; the payload catches up one round trip later.
@@ -93,24 +88,9 @@ public final class RegionMonitorScreen extends Screen {
             return;
         }
         for (MapTilesPayload.Tile tile : next.tiles()) {
-            if (tile.colors().length != MapTilesPayload.SIDE * MapTilesPayload.SIDE * 2) {
-                continue;
-            }
-            this.tiles.put(tile.chunk(), new Tile(colors(tile.colors()), this.ticks));
+            this.terrain.put(tile.chunk(), tile.colors());
+            this.received.put(tile.chunk(), this.ticks);
         }
-    }
-
-    private static int[] colors(byte[] data) {
-        int[] result = new int[data.length / 2];
-        for (int i = 0; i < result.length; i++) {
-            int rgb = MapColor.byId(data[i * 2] & 0x3F).col;
-            int shade = data[i * 2 + 1] == 0 ? 180 : data[i * 2 + 1] == 2 ? 255 : 220;
-            result[i] = rgb == 0 ? 0 : 0xFF000000
-                | ((rgb >> 16 & 255) * shade / 255) << 16
-                | ((rgb >> 8 & 255) * shade / 255) << 8
-                | (rgb & 255) * shade / 255;
-        }
-        return result;
     }
 
     private String tr(String english, String russian) {
@@ -184,10 +164,9 @@ public final class RegionMonitorScreen extends Screen {
         if (nextDimension.equals(this.dimension) && nextPlots == this.plots) {
             return;
         }
-        if (!nextDimension.equals(this.dimension)) {
-            this.tiles.clear();
-            this.requested.clear();
-        }
+        this.terrain.clear();
+        this.received.clear();
+        this.requested.clear();
         this.dimension = nextDimension;
         this.plots = nextPlots;
         this.pendingCenter = true;
@@ -218,20 +197,44 @@ public final class RegionMonitorScreen extends Screen {
         }
     }
 
-    // Missing or old map chunks of visible sections, nearest to the middle of the view first.
+    // Chunks never received come first, nearest to the middle of the view; old ones fill the rest.
     private long[] wantedChunks() {
-        List<RegionVisualizationPayload.Cell> visible = this.payload.cells().stream()
-            .filter(c -> isVisible(c.section()))
-            .sorted(Comparator.comparingDouble(c ->
-                Math.hypot(RegionSectionPos.x(c.section()) + 0.5 - this.centerX,
-                    RegionSectionPos.z(c.section()) + 0.5 - this.centerZ)))
-            .toList();
-        return visible.stream()
-            .flatMapToLong(c -> chunksOf(c.section()))
-            .filter(this::needsTile)
+        List<Long> visible = visibleChunks();
+        int chunks = 1 << this.payload.sectionShift();
+        double x = this.centerX * chunks, z = this.centerZ * chunks;
+        Comparator<Long> nearest = Comparator.comparingDouble(chunk ->
+            Math.hypot(ChunkPos.getX(chunk) + 0.5 - x, ChunkPos.getZ(chunk) + 0.5 - z));
+        return Stream.concat(
+                visible.stream().filter(c -> !this.received.containsKey(c)).sorted(nearest),
+                visible.stream().filter(this::isOld).sorted(nearest))
+            .filter(c -> this.ticks - this.requested.getOrDefault(c, -TILE_RETRY - 1) > TILE_RETRY)
             .limit(MonitorRequestPayload.MAX_CHUNKS)
-            .peek(chunk -> this.requested.put(chunk, this.ticks))
+            .mapToLong(Long::longValue)
+            .peek(c -> this.requested.put(c, this.ticks))
             .toArray();
+    }
+
+    private boolean isOld(long chunk) {
+        Long at = this.received.get(chunk);
+        return at != null && this.ticks - at > TILE_REFRESH;
+    }
+
+    // The whole view in the world; on the Sable tab only the plots themselves.
+    private List<Long> visibleChunks() {
+        if (this.plots) {
+            return this.payload.cells().stream()
+                .filter(c -> isVisible(c.section()))
+                .flatMap(c -> chunksOf(c.section()).boxed())
+                .toList();
+        }
+        int chunks = 1 << this.payload.sectionShift();
+        int x0 = (int) Math.floor(sectionAtX(13) * chunks);
+        int x1 = (int) Math.floor(sectionAtX(mapRight()) * chunks);
+        int z0 = (int) Math.floor(sectionAtZ(MAP_TOP) * chunks);
+        int z1 = (int) Math.floor(sectionAtZ(mapBottom()) * chunks);
+        return IntStream.rangeClosed(z0, z1).boxed()
+            .flatMap(z -> IntStream.rangeClosed(x0, x1).mapToObj(cx -> ChunkPos.asLong(cx, z)))
+            .toList();
     }
 
     private LongStream chunksOf(long section) {
@@ -241,17 +244,10 @@ public final class RegionMonitorScreen extends Screen {
             RegionSectionPos.z(section) * side + i / side));
     }
 
-    private boolean needsTile(long chunk) {
-        Tile tile = this.tiles.get(chunk);
-        if (tile != null && this.ticks - tile.received() <= TILE_REFRESH) {
-            return false;
-        }
-        Long asked = this.requested.get(chunk);
-        return asked == null || this.ticks - asked > TILE_RETRY;
-    }
-
     @Override
     public void removed() {
+        this.terrain.clear();
+        this.received.clear();
         NetworkManager.sendToServer(
             new MonitorRequestPayload(true, this.dimension, this.plots, new long[0]));
     }
@@ -301,34 +297,84 @@ public final class RegionMonitorScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        g.fill(0, 0, this.width, this.height, BACKGROUND);
+        g.fill(0, 0, this.width, this.height, MonitorStyle.BACKGROUND);
         int right = mapRight(), bottom = mapBottom();
-        g.fill(12, 8, this.width - 8, 28, PANEL);
-        g.fill(12, MAP_TOP, right, bottom, 0xFF0B0F14);
-        g.renderOutline(12, MAP_TOP, right - 12, bottom - MAP_TOP, BORDER);
-        g.fill(right + 8, MAP_TOP, this.width - 8, bottom, PANEL);
-        g.renderOutline(right + 8, MAP_TOP, this.width - right - 16, bottom - MAP_TOP, BORDER);
+        g.fill(12, 6, this.width - 8, 30, MonitorStyle.PANEL);
+        g.fill(12, MAP_TOP, right, bottom, MonitorStyle.PANEL);
+        g.fill(right + 8, MAP_TOP, this.width - 8, bottom, MonitorStyle.PANEL);
+        g.renderOutline(12, MAP_TOP, right - 12, bottom - MAP_TOP, MonitorStyle.BORDER);
+        g.renderOutline(right + 8, MAP_TOP, this.width - right - 16, bottom - MAP_TOP,
+            MonitorStyle.BORDER);
 
-        for (Button button : buttons()) {
-            g.fill(button.x(), 10, button.x() + button.width(), 26,
-                button.active() ? BUTTON_ACTIVE : BUTTON);
-            g.renderOutline(button.x(), 10, button.width(), 16, BORDER);
-            g.drawCenteredString(this.font, button.label(), button.x() + button.width() / 2, 14, TEXT);
-        }
-        String zoomText = String.format(Locale.ROOT, "%.1fx", this.cell / DEFAULT_CELL);
-        g.drawString(this.font, zoomText, this.width - 118 - this.font.width(zoomText), 14, MUTED, false);
-
+        drawTopBar(g, mouseX, mouseY);
         drawMap(g, 13, MAP_TOP + 1, right - 1, bottom - 1);
+        drawLegend(g);
 
         g.enableScissor(right + 9, MAP_TOP + 1, this.width - 9, bottom - 1);
-        drawSidebar(g, right + 16, MAP_TOP + 10, this.width - right - 32);
+        drawSidebar(g, right + 16, MAP_TOP + 8, this.width - right - 32, mouseX, mouseY);
         g.disableScissor();
 
-        String hint = tr("Wheel: zoom | Drag: move | Click list: go to region | Esc: close",
-            "Колесо: масштаб | Тянуть: движение | Клик по списку: к региону | Esc: закрыть");
+        String hint = tr("Wheel: zoom / scroll list   Drag: move   Click: select   Esc: close",
+            "Колесо: масштаб / список   Тянуть: движение   Клик: выбор   Esc: закрыть");
         g.drawString(this.font, this.font.plainSubstrByWidth(hint, this.width - 24), 12,
-            this.height - 22, MUTED, false);
+            this.height - 22, MonitorStyle.MUTED, false);
+        drawHover(g, mouseX, mouseY);
         // Do not call Screen.render() here: its default implementation applies menu blur.
+    }
+
+    private void drawTopBar(GuiGraphics g, int mouseX, int mouseY) {
+        for (Button button : buttons()) {
+            boolean hover = mouseY >= 10 && mouseY < 26 && mouseX >= button.x()
+                && mouseX < button.x() + button.width();
+            g.fill(button.x(), 10, button.x() + button.width(), 26,
+                hover ? MonitorStyle.HOVER : MonitorStyle.RAISED);
+            if (button.active()) {
+                g.fill(button.x(), 24, button.x() + button.width(), 26, MonitorStyle.ACCENT);
+            }
+            g.drawCenteredString(this.font, button.label(), button.x() + button.width() / 2, 14,
+                button.active() ? MonitorStyle.TEXT : MonitorStyle.MUTED);
+        }
+        String zoomText = String.format(Locale.ROOT, "%.1fx", this.cell / DEFAULT_CELL);
+        g.drawString(this.font, zoomText, this.width - 118 - this.font.width(zoomText), 14,
+            MonitorStyle.MUTED, false);
+    }
+
+    // Colour alone is not enough, so every level is labelled with its range.
+    private void drawLegend(GuiGraphics g) {
+        int width = this.font.width("ms") + 8;
+        for (String label : MonitorStyle.HEAT_LABELS) {
+            width += this.font.width(label) + 16;
+        }
+        int x = 18, y = mapBottom() - 20;
+        g.fill(x, y, x + width, y + 14, 0xE01B1F24);
+        x += 4;
+        g.drawString(this.font, "ms", x, y + 3, MonitorStyle.MUTED, false);
+        x += this.font.width("ms") + 8;
+        for (int i = 0; i < MonitorStyle.HEAT.length; i++) {
+            g.fill(x, y + 4, x + 6, y + 10, MonitorStyle.HEAT[i]);
+            g.drawString(this.font, MonitorStyle.HEAT_LABELS[i], x + 9, y + 3,
+                MonitorStyle.TEXT, false);
+            x += this.font.width(MonitorStyle.HEAT_LABELS[i]) + 16;
+        }
+    }
+
+    // Block coordinates under the cursor and the region there.
+    private void drawHover(GuiGraphics g, int mouseX, int mouseY) {
+        if (this.dragging || !isInsideMap(mouseX, mouseY)) {
+            return;
+        }
+        int blocks = 16 << this.payload.sectionShift();
+        String position = "X " + (long) Math.floor(sectionAtX(mouseX) * blocks)
+            + "  Z " + (long) Math.floor(sectionAtZ(mouseY) * blocks);
+        Integer owner = this.ownerBySection.get(RegionSectionPos.pack(
+            (int) Math.floor(sectionAtX(mouseX)), (int) Math.floor(sectionAtZ(mouseY))));
+        List<Component> lines = new ArrayList<>();
+        if (owner != null) {
+            lines.add(Component.literal("#" + owner + "  " + String.format(Locale.ROOT, "%.2f ms",
+                regionCells().get(owner).tickMillis())));
+        }
+        lines.add(Component.literal(position));
+        g.renderComponentTooltip(this.font, lines, mouseX, mouseY);
     }
 
     private List<Button> buttons() {
@@ -371,60 +417,36 @@ public final class RegionMonitorScreen extends Screen {
     }
 
     private void drawMap(GuiGraphics g, int left, int top, int right, int bottom) {
+        g.enableScissor(left, top, right, bottom);
+        int chunks = 1 << this.payload.sectionShift();
+        this.terrain.draw(g, (12 + mapRight()) * 0.5, (MAP_TOP + mapBottom()) * 0.5,
+            this.centerX * chunks, this.centerZ * chunks, this.cell / chunks);
+        // The background is dimmed so that the regions on top of it stand out.
+        g.fill(left, top, right, bottom, 0x40000000);
+        // One batch for everything: unbatched fills would cost a draw call each.
+        g.drawManaged(() -> this.payload.cells().stream()
+            .filter(c -> isVisible(c.section()))
+            .forEach(c -> drawRegionCell(g, c)));
+        for (int id : regionCells().keySet()) {
+            drawLabel(g, id);
+        }
+        drawPlayer(g);
         if (this.payload.cells().isEmpty()) {
             g.drawCenteredString(this.font, this.pendingCenter ? tr("Loading...", "Загрузка...")
                 : tr("No active regions here", "Здесь нет активных регионов"),
-                (left + right) / 2, (top + bottom) / 2, 0xFFFFB45C);
-            return;
+                (left + right) / 2, (top + bottom) / 2, 0xFFFFC53D);
         }
-        g.enableScissor(left, top, right, bottom);
-        // One batch for everything: unbatched fills would cost a draw call each.
-        g.drawManaged(() -> {
-            for (RegionVisualizationPayload.Cell c : this.payload.cells()) {
-                if (isVisible(c.section())) {
-                    drawTerrain(g, c.section());
-                    drawRegionCell(g, c);
-                }
-            }
-        });
-        Map<Integer, RegionVisualizationPayload.Cell> regions = regionCells();
-        for (int id : regions.keySet()) {
-            long section = middleCell(id).section();
-            g.drawCenteredString(this.font, "#" + id,
-                (int) screenX(RegionSectionPos.x(section) + 0.5),
-                (int) screenY(RegionSectionPos.z(section) + 0.5) - 4, 0xFFFFFFFF);
-        }
-        drawPlayer(g);
         g.disableScissor();
     }
 
-    private void drawTerrain(GuiGraphics g, long section) {
-        int chunks = 1 << this.payload.sectionShift();
-        chunksOf(section).forEach(chunk -> {
-            Tile tile = this.tiles.get(chunk);
-            if (tile != null) {
-                drawTile(g, tile, (double) ChunkPos.getX(chunk) / chunks,
-                    (double) ChunkPos.getZ(chunk) / chunks, this.cell / chunks / MapTilesPayload.SIDE);
-            }
-        });
-    }
-
-    private void drawTile(GuiGraphics g, Tile tile, double sectionX, double sectionZ, double sample) {
-        int side = MapTilesPayload.SIDE;
-        g.pose().pushPose();
-        g.pose().translate(screenX(sectionX), screenY(sectionZ), 0);
-        g.pose().scale((float) sample, (float) sample, 1.0F);
-        for (int z = 0; z < side; z++) {
-            int start = 0;
-            // Equal neighbours in a row are drawn as one rectangle.
-            for (int x = 1; x <= side; x++) {
-                if (x == side || tile.colors()[z * side + x] != tile.colors()[z * side + start]) {
-                    g.fill(start, z, x, z + 1, tile.colors()[z * side + start]);
-                    start = x;
-                }
-            }
-        }
-        g.pose().popPose();
+    private void drawLabel(GuiGraphics g, int id) {
+        long section = middleCell(id).section();
+        String label = "#" + id;
+        int x = (int) screenX(RegionSectionPos.x(section) + 0.5);
+        int y = (int) screenY(RegionSectionPos.z(section) + 0.5);
+        int half = this.font.width(label) / 2 + 3;
+        g.fill(x - half, y - 6, x + half, y + 6, 0xC0121417);
+        g.drawCenteredString(this.font, label, x, y - 4, MonitorStyle.TEXT);
     }
 
     // A translucent heat tint, plus a border only where the region actually ends.
@@ -433,7 +455,7 @@ public final class RegionMonitorScreen extends Screen {
         // Both edges come from the same function, so neighbours meet without gaps or overlap.
         int x0 = (int) Math.floor(screenX(sx)), x1 = (int) Math.floor(screenX(sx + 1));
         int y0 = (int) Math.floor(screenY(sz)), y1 = (int) Math.floor(screenY(sz + 1));
-        int heat = heat(c.tickMillis());
+        int heat = MonitorStyle.heat(c.tickMillis());
         boolean selected = c.regionId() == this.selectedRegion;
         g.fill(x0, y0, x1, y1, heat & 0x00FFFFFF | (selected ? 0x55000000 : 0x38000000));
         // Split the cell into 3x3 parts and paint those that touch a foreign neighbour.
@@ -469,60 +491,80 @@ public final class RegionMonitorScreen extends Screen {
         g.fill(x - 2, y - 2, x + 2, y + 2, 0xFFFFFFFF);
     }
 
-    private void drawSidebar(GuiGraphics g, int x, int y, int width) {
+    private void drawSidebar(GuiGraphics g, int x, int y, int width, int mouseX, int mouseY) {
         Map<Integer, RegionVisualizationPayload.Cell> regions = regionCells();
-        g.drawString(this.font, tr("Selected region", "Выбранный регион"), x, y, MUTED, false);
-        RegionVisualizationPayload.Cell selected = regions.get(this.selectedRegion);
-        if (selected == null) {
-            wrapped(g, tr("Select a region on the map", "Выберите регион на карте"), x, y + 18, width, TEXT);
-        } else {
-            g.drawString(this.font, "#" + selected.regionId(), x, y + 22, TEXT, true);
-            line(g, x, y + 42, width, tr("Tick time", "Время тика"),
-                String.format(Locale.ROOT, "%.2f ms", selected.tickMillis()));
-            line(g, x, y + 59, width, tr("Worker", "Поток"),
-                selected.workerIndex() < 0 ? "—" : "T" + selected.workerIndex());
-            line(g, x, y + 76, width, tr("Tick rate", "Частота тиков"),
-                selected.tickDivisor() <= 1 ? "20 TPS" : "20 / " + selected.tickDivisor());
-            line(g, x, y + 93, width, tr("Sections", "Секции"),
-                Long.toString(this.payload.cells().stream()
-                    .filter(c -> c.regionId() == selected.regionId()).count()));
-        }
-        g.fill(x, 154, x + width, 155, BORDER);
-        g.drawString(this.font, tr("Regions", "Регионы") + " (" + regions.size() + ")",
-            x, 162, MUTED, false);
+        drawSelected(g, x, y, width, regions.get(this.selectedRegion));
+        g.fill(x, 118, x + width, 119, MonitorStyle.BORDER);
+        g.drawString(this.font, tr("Regions by load", "Регионы по нагрузке") + " (" + regions.size() + ")",
+            x, 124, MonitorStyle.MUTED, false);
         List<RegionVisualizationPayload.Cell> ordered = orderedRegions();
         this.listScroll = Math.max(0, Math.min(this.listScroll, ordered.size() - listRows()));
-        int yy = LIST_TOP;
-        for (int i = this.listScroll; i < ordered.size() && i < this.listScroll + listRows(); i++) {
-            RegionVisualizationPayload.Cell c = ordered.get(i);
-            g.fill(x, yy + 1, x + 7, yy + 8, heat(c.tickMillis()));
-            String label = "#" + c.regionId() + "  "
-                + String.format(Locale.ROOT, "%.1f ms", c.tickMillis())
-                + (c.regionId() == this.payload.currentRegionId() ? tr("  you", "  вы") : "");
-            g.drawString(this.font, label, x + 12, yy, c.regionId() == this.selectedRegion
-                ? 0xFFFFFFFF : MUTED, false);
-            yy += LIST_ROW;
+        for (int row = 0; row < listRows() && this.listScroll + row < ordered.size(); row++) {
+            int top = LIST_TOP + row * LIST_ROW;
+            boolean hover = mouseX >= x - 4 && mouseX < x + width && mouseY >= top
+                && mouseY < top + LIST_ROW;
+            drawRow(g, ordered.get(this.listScroll + row), x, top, width, hover);
         }
-        // Footer, wrapped and anchored to the bottom of the panel.
-        List<FormattedCharSequence> footer = footer(width);
-        int footerY = mapBottom() - 4 - footer.size() * 10;
-        for (FormattedCharSequence text : footer) {
-            g.drawString(this.font, text, x, footerY, MUTED, false);
-            footerY += 10;
-        }
+        drawScrollbar(g, x + width + 2, ordered.size());
+        g.drawString(this.font, this.font.plainSubstrByWidth(
+            tr("Parallel regions", "Параллельных") + ": " + this.payload.parallelRegions(), width),
+            x, mapBottom() - 12, MonitorStyle.MUTED, false);
     }
 
-    private List<FormattedCharSequence> footer(int width) {
-        List<FormattedCharSequence> result = new ArrayList<>(this.font.split(Component.literal(
-            tr("Updated every 2.5 seconds", "Обновление каждые 2,5 секунды")), width));
-        result.addAll(this.font.split(Component.literal(tr("Parallel regions", "Параллельных регионов")
-            + ": " + this.payload.parallelRegions()), width));
-        return result;
+    private void drawSelected(GuiGraphics g, int x, int y, int width,
+                              RegionVisualizationPayload.Cell selected) {
+        if (selected == null) {
+            wrapped(g, tr("Select a region on the map or in the list",
+                "Выберите регион на карте или в списке"), x, y + 4, width, MonitorStyle.MUTED);
+            return;
+        }
+        g.fill(x, y, x + 3, y + 10, MonitorStyle.heat(selected.tickMillis()));
+        g.drawString(this.font, tr("Region", "Регион") + " #" + selected.regionId(), x + 8, y + 1,
+            MonitorStyle.TEXT, false);
+        line(g, x, y + 18, width, tr("Tick time", "Время тика"),
+            String.format(Locale.ROOT, "%.2f ms", selected.tickMillis()));
+        line(g, x, y + 31, width, tr("Worker", "Поток"),
+            selected.workerIndex() < 0 ? "—" : "T" + selected.workerIndex());
+        line(g, x, y + 44, width, tr("Tick rate", "Частота тиков"),
+            selected.tickDivisor() <= 1 ? "20 TPS" : "20 / " + selected.tickDivisor());
+        line(g, x, y + 57, width, tr("Sections", "Секции"), Long.toString(this.payload.cells()
+            .stream().filter(c -> c.regionId() == selected.regionId()).count()));
+        long middle = middleCell(selected.regionId()).section();
+        int blocks = 16 << this.payload.sectionShift();
+        line(g, x, y + 70, width, "X / Z", ((long) RegionSectionPos.x(middle) * blocks + blocks / 2)
+            + " / " + ((long) RegionSectionPos.z(middle) * blocks + blocks / 2));
+    }
+
+    private void drawRow(GuiGraphics g, RegionVisualizationPayload.Cell c, int x, int top, int width,
+                         boolean hover) {
+        boolean selected = c.regionId() == this.selectedRegion;
+        if (selected || hover) {
+            g.fill(x - 4, top, x + width, top + LIST_ROW - 1,
+                selected ? MonitorStyle.HOVER : MonitorStyle.RAISED);
+        }
+        g.fill(x, top + 4, x + 6, top + 10, MonitorStyle.heat(c.tickMillis()));
+        String name = "#" + c.regionId()
+            + (c.regionId() == this.payload.currentRegionId() ? tr("  you", "  вы") : "");
+        g.drawString(this.font, name, x + 11, top + 3, MonitorStyle.TEXT, false);
+        String load = String.format(Locale.ROOT, "%.1f ms", c.tickMillis());
+        g.drawString(this.font, load, x + width - 4 - this.font.width(load), top + 3,
+            MonitorStyle.MUTED, false);
+    }
+
+    private void drawScrollbar(GuiGraphics g, int x, int total) {
+        int rows = listRows();
+        if (total <= rows || rows == 0) {
+            return;
+        }
+        int height = rows * LIST_ROW;
+        int thumb = Math.max(8, height * rows / total);
+        int top = LIST_TOP + (height - thumb) * this.listScroll / (total - rows);
+        g.fill(x, LIST_TOP, x + 3, LIST_TOP + height, MonitorStyle.RAISED);
+        g.fill(x, top, x + 3, top + thumb, MonitorStyle.MUTED);
     }
 
     private int listRows() {
-        int footer = footer(this.width - mapRight() - 32).size() * 10;
-        return Math.max(0, (mapBottom() - 8 - footer - LIST_TOP) / LIST_ROW);
+        return Math.max(0, (mapBottom() - 16 - LIST_TOP) / LIST_ROW);
     }
 
     private void wrapped(GuiGraphics g, String text, int x, int y, int width, int color) {
@@ -535,8 +577,9 @@ public final class RegionMonitorScreen extends Screen {
     // Values are right-aligned, so a long label cannot run into them or past the panel.
     private void line(GuiGraphics g, int x, int y, int width, String label, String value) {
         int valueX = x + width - this.font.width(value);
-        g.drawString(this.font, this.font.plainSubstrByWidth(label, valueX - x - 4), x, y, MUTED, false);
-        g.drawString(this.font, value, valueX, y, TEXT, false);
+        g.drawString(this.font, this.font.plainSubstrByWidth(label, valueX - x - 4), x, y,
+            MonitorStyle.MUTED, false);
+        g.drawString(this.font, value, valueX, y, MonitorStyle.TEXT, false);
     }
 
     private List<RegionVisualizationPayload.Cell> orderedRegions() {
@@ -563,14 +606,6 @@ public final class RegionMonitorScreen extends Screen {
     private boolean same(int x, int z, int regionId) {
         Integer owner = this.ownerBySection.get(RegionSectionPos.pack(x, z));
         return owner != null && owner == regionId;
-    }
-
-    private static int heat(float millis) {
-        if (millis < 2.0F) return 0xFF35C98A;
-        if (millis < 5.0F) return 0xFF9CCC45;
-        if (millis < 10.0F) return 0xFFFFC247;
-        if (millis < 20.0F) return 0xFFFF873D;
-        return 0xFFFF4D5A;
     }
 
     private boolean isInsideMap(double mouseX, double mouseY) {
@@ -662,9 +697,6 @@ public final class RegionMonitorScreen extends Screen {
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-    }
-
-    private record Tile(int[] colors, long received) {
     }
 
     private record Button(int x, int width, String label, boolean active, Runnable action) {

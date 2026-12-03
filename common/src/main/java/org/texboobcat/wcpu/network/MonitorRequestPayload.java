@@ -10,7 +10,7 @@ import org.texboobcat.wcpu.Wcpu;
 public record MonitorRequestPayload(boolean close, String dimension, boolean plots,
                                     long[] chunks) implements CustomPacketPayload {
 
-    public static final int MAX_CHUNKS = 64;
+    public static final int MAX_CHUNKS = 128;
     public static final Type<MonitorRequestPayload> TYPE = new Type<>(
         ResourceLocation.fromNamespaceAndPath(Wcpu.MODID, "monitor_request"));
     public static final StreamCodec<RegistryFriendlyByteBuf, MonitorRequestPayload> STREAM_CODEC =

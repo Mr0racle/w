@@ -47,6 +47,7 @@ public record MapTilesPayload(String dimension, List<Tile> tiles) implements Cus
     }
 
     // Two bytes per sample: map colour id, then shade (0 darker, 1 normal, 2 lighter).
+    // An empty array means the chunk has never been generated.
     public record Tile(long chunk, byte[] colors) {
     }
 }
