@@ -22,19 +22,26 @@ public final class RegionMonitorScreen extends Screen {
     private static final int BORDER = 0xFF35404D;
     private static final int TEXT = 0xFFE5EAF0;
     private static final int MUTED = 0xFF9AA6B4;
-    private static final double MIN_ZOOM = 0.25;
-    private static final double MAX_ZOOM = 128.0;
+    // Pixels per section. The camera never fits all sections at once: Sable plots lie about
+    // 20 million blocks away, so such a fit would shrink every section below one pixel.
+    private static final double DEFAULT_CELL = 16.0;
+    private static final double MIN_CELL = 2.0;
+    private static final double MAX_CELL = 96.0;
+    private static final int PLOT_BLOCK_THRESHOLD = 10_000_000;
+    private static final int LIST_ROW = 14;
 
     private RegionVisualizationPayload payload;
     private final Map<Long, Integer> ownerBySection = new HashMap<>();
     private int selectedRegion = -1;
-    private double zoom = 1.0;
-    private double panX;
-    private double panY;
+    private double cell = DEFAULT_CELL;
+    // Camera center in section coordinates; double keeps precision at plot distances.
+    private double centerX;
+    private double centerZ;
+    private int listScroll;
     private double dragX;
     private double dragY;
     private boolean dragging;
-    private boolean initializedView;
+    private boolean centered;
 
     public RegionMonitorScreen(RegionVisualizationPayload payload) {
         super(Component.empty());
@@ -62,7 +69,85 @@ public final class RegionMonitorScreen extends Screen {
     @Override
     protected void init() {
         super.init();
-        this.initializedView = false;
+        // init() also runs on window resize, which must not move the camera.
+        if (!this.centered) {
+            centerOnPlayer();
+            this.centered = true;
+        }
+    }
+
+    private void centerOnPlayer() {
+        Minecraft client = Minecraft.getInstance();
+        if (client.player == null) {
+            return;
+        }
+        double sectionBlocks = 16 << this.payload.sectionShift();
+        this.centerX = client.player.getX() / sectionBlocks;
+        this.centerZ = client.player.getZ() / sectionBlocks;
+        this.selectedRegion = this.payload.currentRegionId();
+    }
+
+    // Centers on the region's section closest to its middle, so the view never lands in a gap.
+    private void centerOnRegion(int regionId) {
+        double sumX = 0, sumZ = 0;
+        int count = 0;
+        for (RegionVisualizationPayload.Cell c : this.payload.cells()) {
+            if (c.regionId() != regionId) continue;
+            sumX += RegionSectionPos.x(c.section());
+            sumZ += RegionSectionPos.z(c.section());
+            count++;
+        }
+        if (count == 0) {
+            return;
+        }
+        double meanX = sumX / count, meanZ = sumZ / count;
+        double best = Double.MAX_VALUE;
+        for (RegionVisualizationPayload.Cell c : this.payload.cells()) {
+            if (c.regionId() != regionId) continue;
+            int x = RegionSectionPos.x(c.section()), z = RegionSectionPos.z(c.section());
+            double distance = (x - meanX) * (x - meanX) + (z - meanZ) * (z - meanZ);
+            if (distance < best) {
+                best = distance;
+                this.centerX = x + 0.5;
+                this.centerZ = z + 0.5;
+            }
+        }
+        this.selectedRegion = regionId;
+    }
+
+    private boolean isPlot(long section) {
+        long sectionBlocks = 16L << this.payload.sectionShift();
+        return Math.abs(RegionSectionPos.x(section) * sectionBlocks) >= PLOT_BLOCK_THRESHOLD
+            || Math.abs(RegionSectionPos.z(section) * sectionBlocks) >= PLOT_BLOCK_THRESHOLD;
+    }
+
+    private int mapRight() {
+        return this.width - SIDEBAR_WIDTH - 18;
+    }
+
+    private double screenX(double sectionX) {
+        return (12 + mapRight()) * 0.5 + (sectionX - this.centerX) * this.cell;
+    }
+
+    private double screenY(double sectionZ) {
+        return this.height * 0.5 + (sectionZ - this.centerZ) * this.cell;
+    }
+
+    private double sectionAtX(double mouseX) {
+        return this.centerX + (mouseX - (12 + mapRight()) * 0.5) / this.cell;
+    }
+
+    private double sectionAtZ(double mouseY) {
+        return this.centerZ + (mouseY - this.height * 0.5) / this.cell;
+    }
+
+    // Zooms so that the point under (mouseX, mouseY) stays where it is.
+    private void zoom(double factor, double mouseX, double mouseY) {
+        double x = sectionAtX(mouseX), z = sectionAtZ(mouseY);
+        double next = Math.max(MIN_CELL, Math.min(MAX_CELL, this.cell * factor));
+        this.centerX = x + (this.centerX - x) * this.cell / next;
+        this.centerZ = z + (this.centerZ - z) * this.cell / next;
+        this.cell = next;
     }
 
     @Override
@@ -82,17 +167,17 @@ public final class RegionMonitorScreen extends Screen {
 
         graphics.drawString(this.font, tr("Regions", "Регионы"), 18, 14, TEXT, false);
         graphics.drawString(this.font, tr("Zoom", "Масштаб") + ": "
-            + String.format(java.util.Locale.ROOT, "%.1fx", this.zoom),
+            + String.format(java.util.Locale.ROOT, "%.1fx", this.cell / DEFAULT_CELL),
             this.width - 226, 14, MUTED, false);
         drawTopButton(graphics, this.width - 112, 10, "+");
         drawTopButton(graphics, this.width - 88, 10, "−");
-        drawTopButton(graphics, this.width - 64, 10, "↺");
+        drawTopButton(graphics, this.width - 64, 10, "◎");
         drawMap(graphics, mapLeft + 1, mapTop + 1, mapRight - mapLeft - 2,
             mapBottom - mapTop - 2);
         drawSidebar(graphics, mapRight + 16, mapTop + 10, this.width - mapRight - 32);
         graphics.drawString(this.font,
-            tr("Wheel: zoom  |  Drag: move  |  Esc: close",
-                "Колесо: масштаб  |  Перетаскивание: движение  |  Esc: закрыть"),
+            tr("Wheel: zoom  |  Drag: move  |  Click list: go to region  |  Esc: close",
+                "Колесо: масштаб  |  Тянуть: движение  |  Клик по списку: к региону  |  Esc: закрыть"),
             16, this.height - 20, MUTED, false);
         // Do not call Screen.render() here: its default implementation applies menu blur.
     }
@@ -104,60 +189,48 @@ public final class RegionMonitorScreen extends Screen {
                 left + width / 2, top + height / 2, 0xFFFFB45C);
             return;
         }
-        Bounds b = bounds();
-        MapView view = mapView(left, top, width, height, b);
-        initializeMapView();
-        view = new MapView(view.originX() + this.panX, view.originY() + this.panY,
-            view.cell(), view.bounds());
         g.enableScissor(left, top, left + width, top + height);
         for (RegionVisualizationPayload.Cell c : this.payload.cells()) {
-            drawMapCell(g, c, view);
+            drawMapCell(g, c, left, top, left + width, top + height);
         }
+        drawPlayer(g);
         g.disableScissor();
     }
 
-    private MapView mapView(int left, int top, int width, int height, Bounds bounds) {
-        double extentX = bounds.maxX - bounds.minX + 1.0;
-        double extentZ = bounds.maxZ - bounds.minZ + 1.0;
-        double fit = Math.min((width - 24.0) / extentX, (height - 24.0) / extentZ);
-        // Fit the complete section bounds, even when distant active regions are far apart.
-        // Clamping this to 1 px can make the virtual map larger than the viewport and hide
-        // every cluster away from the empty center between them.
-        double cell = Math.min(28.0, fit) * this.zoom;
-        double originX = left + (width - extentX * cell) * 0.5;
-        double originY = top + (height - extentZ * cell) * 0.5;
-        return new MapView(originX, originY, cell, bounds);
-    }
-
-    private void initializeMapView() {
-        if (this.initializedView) {
-            return;
-        }
-        this.panX = 0;
-        this.panY = 0;
-        this.initializedView = true;
-    }
-
-    private void drawMapCell(GuiGraphics g, RegionVisualizationPayload.Cell c, MapView view) {
+    private void drawMapCell(GuiGraphics g, RegionVisualizationPayload.Cell c,
+                             int left, int top, int right, int bottom) {
         int sx = RegionSectionPos.x(c.section());
         int sz = RegionSectionPos.z(c.section());
-        int x = (int) Math.floor(view.originX() + (sx - view.bounds().minX) * view.cell());
-        int y = (int) Math.floor(view.originY() + (sz - view.bounds().minZ) * view.cell());
-        int size = Math.max(1, (int) Math.ceil(view.cell()));
+        double fx = screenX(sx), fy = screenY(sz);
+        if (fx + this.cell < left || fx > right || fy + this.cell < top || fy > bottom) {
+            return;
+        }
+        int x = (int) Math.floor(fx);
+        int y = (int) Math.floor(fy);
+        int size = Math.max(1, (int) Math.floor(screenX(sx + 1)) - x);
         g.fill(x, y, x + size, y + size, heat(c.tickMillis()));
         if (c.regionId() == this.selectedRegion) {
             g.renderOutline(x, y, size, size, 0xFFFFFFFF);
         }
-        // At distant zoom levels a section can occupy only 1-2 pixels.
-        // Drawing all four borders would cover the entire heat cell with the dark boundary color.
-        // Keep the heat map visible at that scale; draw crisp region borders when zoomed in.
         if (size >= 4) {
             drawRegionEdges(g, sx, sz, c.regionId(), x, y, size);
         }
-        if (view.cell() >= 13) {
-            g.drawCenteredString(this.font, Integer.toString(c.regionId()), x + size / 2,
-                y + size / 2 - 4, 0xFFFFFFFF);
+        String id = Integer.toString(c.regionId());
+        if (size >= this.font.width(id) + 4) {
+            g.drawCenteredString(this.font, id, x + size / 2, y + size / 2 - 4, 0xFFFFFFFF);
         }
+    }
+
+    private void drawPlayer(GuiGraphics g) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.player == null) {
+            return;
+        }
+        double sectionBlocks = 16 << this.payload.sectionShift();
+        int x = (int) Math.floor(screenX(client.player.getX() / sectionBlocks));
+        int y = (int) Math.floor(screenY(client.player.getZ() / sectionBlocks));
+        g.fill(x - 3, y - 3, x + 3, y + 3, 0xFF000000);
+        g.fill(x - 2, y - 2, x + 2, y + 2, 0xFFFFFFFF);
     }
 
     private void drawRegionEdges(GuiGraphics g, int sx, int sz, int regionId,
@@ -204,26 +277,39 @@ public final class RegionMonitorScreen extends Screen {
         g.drawString(this.font, tr("All regions", "Все регионы") + " (" + regions.size() + ")",
             x, yy, MUTED, false);
         yy += 18;
-        List<RegionVisualizationPayload.Cell> ordered = regions.values().stream()
-            .sorted(Comparator.comparingDouble(RegionVisualizationPayload.Cell::tickMillis).reversed())
-            .toList();
-        for (RegionVisualizationPayload.Cell c : ordered) {
-            if (yy > this.height - 48) {
-                break;
-            }
-            int swatch = heat(c.tickMillis());
-            g.fill(x, yy + 2, x + 7, yy + 9, swatch);
+        List<RegionVisualizationPayload.Cell> ordered = orderedRegions();
+        this.listScroll = Math.max(0, Math.min(this.listScroll, ordered.size() - listRows()));
+        for (int i = this.listScroll; i < ordered.size() && i < this.listScroll + listRows(); i++) {
+            RegionVisualizationPayload.Cell c = ordered.get(i);
+            g.fill(x, yy + 2, x + 7, yy + 9, heat(c.tickMillis()));
             String label = "#" + c.regionId() + "  "
-                + String.format(java.util.Locale.ROOT, "%.1f ms", c.tickMillis());
+                + String.format(java.util.Locale.ROOT, "%.1f ms", c.tickMillis())
+                + (c.regionId() == this.payload.currentRegionId() ? tr("  you", "  вы") : "")
+                + (isPlot(c.section()) ? "  Sable" : "");
             g.drawString(this.font, label, x + 12, yy, c.regionId() == this.selectedRegion
-                ? 0xFFFFFFFF : TEXT, false);
-            yy += 14;
+                ? 0xFFFFFFFF : MUTED, false);
+            yy += LIST_ROW;
         }
         int bottom = this.height - 42;
         g.drawString(this.font, tr("Updated every 2.5 seconds", "Обновление каждые 2,5 секунды"),
             x, bottom, MUTED, false);
         g.drawString(this.font, tr("Parallel regions", "Параллельных регионов")
             + ": " + this.payload.parallelRegions(), x, bottom + 13, MUTED, false);
+    }
+
+    private List<RegionVisualizationPayload.Cell> orderedRegions() {
+        return regionCells().values().stream()
+            .sorted(Comparator.comparingDouble(RegionVisualizationPayload.Cell::tickMillis).reversed())
+            .toList();
+    }
+
+    // The list starts below the selected-region block and ends above the footer text.
+    private int listTop() {
+        return 34 + 10 + 122 + 10 + 18;
+    }
+
+    private int listRows() {
+        return Math.max(0, (this.height - 46 - listTop()) / LIST_ROW);
     }
 
     private void drawTopButton(GuiGraphics g, int x, int y, String label) {
@@ -235,17 +321,6 @@ public final class RegionMonitorScreen extends Screen {
     private void line(GuiGraphics g, int x, int y, String label, String value) {
         g.drawString(this.font, label, x, y, MUTED, false);
         g.drawString(this.font, value, x + 78, y, TEXT, false);
-    }
-
-    private Bounds bounds() {
-        int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-        int maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-        for (RegionVisualizationPayload.Cell c : this.payload.cells()) {
-            int x = RegionSectionPos.x(c.section()), z = RegionSectionPos.z(c.section());
-            minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-            minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
-        }
-        return new Bounds(minX, minZ, maxX, maxZ);
     }
 
     private Map<Integer, RegionVisualizationPayload.Cell> regionCells() {
@@ -297,10 +372,24 @@ public final class RegionMonitorScreen extends Screen {
             beginMapDrag(mouseX, mouseY);
             return true;
         }
-        if (handleZoomButton(mouseX, mouseY)) {
+        if (handleZoomButton(mouseX, mouseY) || handleListClick(mouseX, mouseY)) {
             return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    private boolean handleListClick(double mouseX, double mouseY) {
+        if (mouseX < mapRight() + 8 || mouseY < listTop()) {
+            return false;
+        }
+        int row = (int) (mouseY - listTop()) / LIST_ROW;
+        List<RegionVisualizationPayload.Cell> ordered = orderedRegions();
+        int index = this.listScroll + row;
+        if (row >= listRows() || index >= ordered.size()) {
+            return false;
+        }
+        centerOnRegion(ordered.get(index).regionId());
+        return true;
     }
 
     private boolean isInsideMap(double mouseX, double mouseY) {
@@ -309,30 +398,12 @@ public final class RegionMonitorScreen extends Screen {
     }
 
     private void selectRegionAt(double mouseX, double mouseY) {
-        if (this.payload.cells().isEmpty()) {
-            return;
+        long section = RegionSectionPos.pack((int) Math.floor(sectionAtX(mouseX)),
+            (int) Math.floor(sectionAtZ(mouseY)));
+        Integer owner = this.ownerBySection.get(section);
+        if (owner != null) {
+            this.selectedRegion = owner;
         }
-        int mapWidth = this.width - SIDEBAR_WIDTH - 18 - 12 - 2;
-        int mapHeight = this.height - 34 - 34 - 2;
-        MapView view = mapView(13, 35, mapWidth, mapHeight, bounds());
-        view = new MapView(view.originX() + this.panX, view.originY() + this.panY,
-            view.cell(), view.bounds());
-        for (RegionVisualizationPayload.Cell c : this.payload.cells()) {
-            if (isCellAt(c, mouseX, mouseY, view)) {
-                this.selectedRegion = c.regionId();
-                return;
-            }
-        }
-    }
-
-    private boolean isCellAt(RegionVisualizationPayload.Cell c, double mouseX, double mouseY,
-                             MapView view) {
-        int x = (int) Math.floor(view.originX()
-            + (RegionSectionPos.x(c.section()) - view.bounds().minX) * view.cell());
-        int y = (int) Math.floor(view.originY()
-            + (RegionSectionPos.z(c.section()) - view.bounds().minZ) * view.cell());
-        double size = Math.max(1, view.cell());
-        return mouseX >= x && mouseX < x + size && mouseY >= y && mouseY < y + size;
     }
 
     private void beginMapDrag(double mouseX, double mouseY) {
@@ -345,19 +416,18 @@ public final class RegionMonitorScreen extends Screen {
         if (mouseY < 8 || mouseY > 28) {
             return false;
         }
+        double middleX = (12 + mapRight()) * 0.5, middleY = this.height * 0.5;
         if (mouseX > this.width - 112 && mouseX < this.width - 92) {
-            this.zoom = Math.min(MAX_ZOOM, this.zoom * 1.25);
+            zoom(1.25, middleX, middleY);
             return true;
         }
         if (mouseX > this.width - 88 && mouseX < this.width - 68) {
-            this.zoom = Math.max(MIN_ZOOM, this.zoom / 1.25);
+            zoom(1.0 / 1.25, middleX, middleY);
             return true;
         }
         if (mouseX > this.width - 64 && mouseX < this.width - 44) {
-            this.zoom = 1.0;
-            this.panX = 0;
-            this.panY = 0;
-            this.initializedView = false;
+            this.cell = DEFAULT_CELL;
+            centerOnPlayer();
             return true;
         }
         return false;
@@ -367,8 +437,8 @@ public final class RegionMonitorScreen extends Screen {
     public boolean mouseDragged(double mouseX, double mouseY, int button,
                                 double dragX, double dragY) {
         if (this.dragging && button == 0) {
-            this.panX += mouseX - this.dragX;
-            this.panY += mouseY - this.dragY;
+            this.centerX -= (mouseX - this.dragX) / this.cell;
+            this.centerZ -= (mouseY - this.dragY) / this.cell;
             this.dragX = mouseX;
             this.dragY = mouseY;
             return true;
@@ -388,8 +458,11 @@ public final class RegionMonitorScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (scrollY != 0) {
-            double next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.zoom * (scrollY > 0 ? 1.15 : 1.0 / 1.15)));
-            this.zoom = next;
+            if (isInsideMap(mouseX, mouseY)) {
+                zoom(scrollY > 0 ? 1.15 : 1.0 / 1.15, mouseX, mouseY);
+            } else {
+                this.listScroll -= (int) Math.signum(scrollY);
+            }
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -398,11 +471,5 @@ public final class RegionMonitorScreen extends Screen {
     @Override
     public void onClose() {
         Minecraft.getInstance().setScreen(null);
-    }
-
-    private record Bounds(int minX, int minZ, int maxX, int maxZ) {
-    }
-
-    private record MapView(double originX, double originY, double cell, Bounds bounds) {
     }
 }

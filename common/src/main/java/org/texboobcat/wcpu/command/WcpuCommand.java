@@ -398,7 +398,7 @@ public final class WcpuCommand {
 
     // Modded clients get the GPU overlay; unmodified clients retain native particles.
     public static void tickVisualization(ServerLevel level) {
-        if ((VISUALIZERS.isEmpty() && MONITORS.isEmpty()) || level.getGameTime() % 50 != 0) {
+        if ((VISUALIZERS.isEmpty() && MONITORS.isEmpty()) || level.getGameTime() % 5 != 0) {
             return;
         }
         MONITORS.removeIf(uuid -> level.getServer().getPlayerList().getPlayer(uuid) == null);
@@ -406,9 +406,13 @@ public final class WcpuCommand {
         if (index == null) {
             return;
         }
+        boolean monitorDue = level.getGameTime() % 50 == 0;
         for (ServerPlayer player : level.players()) {
             UUID playerId = player.getUUID();
             if (MONITORS.contains(playerId)) {
+                if (!monitorDue) {
+                    continue;
+                }
                 ChunkPos chunk = player.chunkPosition();
                 Region region = index.regionForChunk(chunk);
                 NetworkManager.sendToPlayer(player,
