@@ -98,23 +98,9 @@ public final class RegionMonitor {
             return;
         }
         view.lastTiles = now;
-        LevelRegionIndex index = RegionTracker.index(level);
         List<MapTilesPayload.Tile> tiles = new ArrayList<>();
         List<ChunkPos> unloaded = new ArrayList<>();
-        for (long packed : chunks) {
-            ChunkPos pos = new ChunkPos(packed);
-            // Plot chunks are only shown while they belong to a region.
-            if (view.plots && (index == null || index.regionForChunk(pos) == null)) {
-                continue;
-            }
-            LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
-            MapTilesPayload.Tile tile = chunk == null ? null : MonitorTiles.loaded(level, chunk);
-            if (tile != null) {
-                tiles.add(tile);
-            } else if (chunk == null && !view.plots) {
-                unloaded.add(pos);
-            }
-        }
+        collect(view, level, chunks, tiles, unloaded);
         if (!tiles.isEmpty()) {
             NetworkManager.sendToPlayer(player, new MapTilesPayload(view.dimension, tiles));
         }
@@ -123,6 +109,30 @@ public final class RegionMonitor {
             view.reading = true;
             MonitorTiles.saved(player, level, view.dimension, unloaded)
                 .whenComplete((done, failure) -> view.reading = false);
+        }
+    }
+
+    // Samples the loaded chunks and lists those that have to come from disk.
+    private static void collect(View view, ServerLevel level, long[] chunks,
+                                List<MapTilesPayload.Tile> tiles, List<ChunkPos> unloaded) {
+        LevelRegionIndex index = RegionTracker.index(level);
+        for (long packed : chunks) {
+            ChunkPos pos = new ChunkPos(packed);
+            // Plot chunks are only shown while they belong to a region.
+            if (view.plots && (index == null || index.regionForChunk(pos) == null)) {
+                continue;
+            }
+            LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
+            if (chunk == null) {
+                if (!view.plots) {
+                    unloaded.add(pos);
+                }
+                continue;
+            }
+            MapTilesPayload.Tile tile = MonitorTiles.loaded(level, chunk);
+            if (tile != null) {
+                tiles.add(tile);
+            }
         }
     }
 
