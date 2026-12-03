@@ -197,6 +197,11 @@ public final class RegionScheduler {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted waiting for region workers", e);
         }
+        rethrow(failures);
+    }
+
+    // Throws the first failure with the others attached as suppressed.
+    private static void rethrow(List<Throwable> failures) {
         synchronized (failures) {
             if (!failures.isEmpty()) {
                 Throwable first = failures.get(0);
