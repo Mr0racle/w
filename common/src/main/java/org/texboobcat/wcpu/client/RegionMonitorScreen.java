@@ -33,7 +33,7 @@ public final class RegionMonitorScreen extends Screen {
     private static final double MAX_CELL = 256.0;
     private static final int LIST_ROW = 15;
     private static final int MAP_TOP = 34;
-    private static final int LIST_TOP = 136;
+    private static final int LIST_TOP = 146;
     // Client ticks before an old tile is requested again, and before a lost request is retried.
     private static final long TILE_REFRESH = 200;
     private static final long TILE_RETRY = 40;
@@ -494,9 +494,9 @@ public final class RegionMonitorScreen extends Screen {
     private void drawSidebar(GuiGraphics g, int x, int y, int width, int mouseX, int mouseY) {
         Map<Integer, RegionVisualizationPayload.Cell> regions = regionCells();
         drawSelected(g, x, y, width, regions.get(this.selectedRegion));
-        g.fill(x, 118, x + width, 119, MonitorStyle.BORDER);
+        g.fill(x, 127, x + width, 128, MonitorStyle.BORDER);
         g.drawString(this.font, tr("Regions by load", "Регионы по нагрузке") + " (" + regions.size() + ")",
-            x, 124, MonitorStyle.MUTED, false);
+            x, 133, MonitorStyle.MUTED, false);
         List<RegionVisualizationPayload.Cell> ordered = orderedRegions();
         this.listScroll = Math.max(0, Math.min(this.listScroll, ordered.size() - listRows()));
         for (int row = 0; row < listRows() && this.listScroll + row < ordered.size(); row++) {
