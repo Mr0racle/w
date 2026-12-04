@@ -160,7 +160,7 @@ final class LangRu {
     static final Map<String, String> DESCRIPTIONS = Map.ofEntries(
         Map.entry("general.language", "Язык сообщений /wcpu: en или ru. Менять можно командой /wcpu language."),
         Map.entry("regions.enabled", "Отслеживание регионов. Если выключить, мод ничего не делает. Действует после перезапуска."),
-        Map.entry("regions.sectionShift", "Размер ячейки сетки регионов (степень двойки, 2 = 4x4 чанка). Действует после перезапуска."),
+        Map.entry("regions.sectionShift", "Размер ячейки сетки регионов (степень двойки, 1 = 2x2 чанка). Действует после перезапуска."),
         Map.entry("regions.mergeRadius", "Регионы ближе этого числа секций объединяются в один."),
         Map.entry("regions.verifyIntervalTicks", "Как часто (в тиках) карта регионов перепроверяется на расхождения. 0 — никогда."),
         Map.entry("regions.scopedEntityTicking", "Обрабатывать сущности по регионам."),

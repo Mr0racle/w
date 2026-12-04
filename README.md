@@ -70,7 +70,7 @@ mod state is queued and applied on the main thread once the region is safe.
 
 ### Regions
 
-wcpu divides the loaded world into **sections** of 4x4 chunks. Nearby entity-ticking sections are
+wcpu divides the loaded world into **sections** of 2x2 chunks. Nearby entity-ticking sections are
 joined into a **region**, and that whole region ticks as one unit.
 
 With the default settings, regions merge when they come within 2 sections of each other. Two
@@ -186,7 +186,7 @@ they are read while a world is being built. A setting file from the old Tessella
 | option | default | what it does |
 | --- | --- | --- |
 | `regions.enabled` | `true` | region tracking; off makes the mod inert. **restart** |
-| `regions.sectionShift` | `2` | region grid granularity, 4x4 chunks. **restart** |
+| `regions.sectionShift` | `1` | region grid granularity, 2x2 chunks. **restart** |
 | `regions.mergeRadius` | `2` | regions closer than this many sections are merged |
 | `regions.verifyIntervalTicks` | `200` | how often the region map is rescanned for drift |
 | `regions.parallelTicking` | `true` | tick regions on worker threads |

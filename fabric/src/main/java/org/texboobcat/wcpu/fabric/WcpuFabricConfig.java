@@ -38,7 +38,7 @@ public final class WcpuFabricConfig {
             com.electronwill.nightconfig.core.Config config) {
         return new org.texboobcat.wcpu.Config.Values(
             bool(config, "regions.enabled", true),
-            integer(config, "regions.sectionShift", 2, 0, 8),
+            integer(config, "regions.sectionShift", 1, 0, 8),
             integer(config, "regions.mergeRadius", 2, 1, 16),
             integer(config, "regions.verifyIntervalTicks", 200, 0, 24000),
             bool(config, "regions.scopedEntityTicking", true),

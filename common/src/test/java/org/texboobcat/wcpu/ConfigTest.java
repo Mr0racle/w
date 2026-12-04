@@ -23,7 +23,7 @@ class ConfigTest {
         Config.reset();
 
         assertTrue(Config.regionsEnabled);
-        assertEquals(2, Config.sectionShift);
+        assertEquals(1, Config.sectionShift);
         assertEquals(2, Config.mergeRadius);
         assertEquals(200, Config.verifyIntervalTicks);
         assertTrue(Config.scopedEntityTicking);

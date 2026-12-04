@@ -20,7 +20,7 @@ public final class Config {
     private static final Pattern MOD_ID = Pattern.compile("[a-z][a-z0-9_]{1,63}");
 
     private static final Values DEFAULTS = new Values(
-        true, 2, 2, 200,
+        true, 1, 2, 200,
         true, true, true, true,
         true, 25.0, 45.0, 2.0, 16, 25.0,
         true, false, true, true, true, true,

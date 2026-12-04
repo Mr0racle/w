@@ -20,7 +20,7 @@ import java.util.List;
 // The separation invariant the design depends on is a consequence of that definition rather than
 // an extra rule. If two ticking sections are within mergeRadius of each other they are in
 // the same component, so two distinct regions are always more than mergeRadius
-// sections apart. With shift 2 and radius 2 that is a guaranteed 128-block buffer, wider than mob
+// sections apart. With shift 1 and radius 2 that is a guaranteed 64-block buffer, wider than mob
 // target scans, pathfinder range and neighbor-update propagation.
 //
 // Changes are queued and applied only in update(), which runs on the main thread after

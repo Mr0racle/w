@@ -22,17 +22,17 @@ public final class WcpuNeoForgeConfig {
 
     private static final ModConfigSpec.IntValue SECTION_SHIFT = BUILDER
         .comment(
-            "Region section size as a power of two, in chunks. 2 means 4x4-chunk sections (64 blocks).",
+            "Region section size as a power of two, in chunks. 1 means 2x2-chunk sections (32 blocks).",
             "Larger sections mean fewer, coarser regions and a wider safety buffer between them;",
             "smaller sections mean finer isolation and more merge/split churn.")
-        .defineInRange("regions.sectionShift", 2, 0, 8);
+        .defineInRange("regions.sectionShift", 1, 0, 8);
 
     private static final ModConfigSpec.IntValue MERGE_RADIUS = BUILDER
         .comment(
             "Sections within this Chebyshev distance belong to the same region.",
             "Two distinct regions are therefore always more than this many sections apart,",
             "which is the buffer that makes cross-region reads safe.",
-            "With sectionShift 2 and mergeRadius 2 the guaranteed buffer is 128 blocks.",
+            "With sectionShift 1 and mergeRadius 2 the guaranteed buffer is 64 blocks.",
             "At least 2: a worker may write the cell next to its own, and with 1 two regions could",
             "share that cell. Applies at the next server start.")
         .defineInRange("regions.mergeRadius", 2, 2, 16);
