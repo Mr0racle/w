@@ -4,6 +4,9 @@ plugins {
 
 def modId = rootProject.mod_id
 
+// The file name says which side the JAR is for; wcpu-client is the other one.
+base.archivesName = "${modId}-server"
+
 architectury {
     platformSetupLoomIde()
     neoForge()
