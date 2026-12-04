@@ -74,8 +74,8 @@ final class WcpuThrottleCommand {
         if (region == null) {
             return fail(source, Lang.t("No such region here. Use the number from /wcpu regions, or stand in one."));
         }
-        // "1/1" is full speed, which is the same as clearing the pin but kept explicit.
-        pin(source.getLevel(), region, rung == 0 ? -1 : rung);
+        // "1/1" is a pin too: full speed that the adaptive policy may not lower. Only clear releases.
+        pin(source.getLevel(), region, rung);
         say(source, Lang.f("✔ Region #%d is now held at %s (%.1f TPS) until cleared.", region.id(),
             label, 20.0 * shareOf(label)), ChatFormatting.GREEN);
         return 1;

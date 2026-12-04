@@ -178,7 +178,7 @@ final class MonitorMenu {
         return true;
     }
 
-    // Minus is the next slower step, plus the next faster one; above 3/4 is the automatic policy.
+    // Minus is the next slower step, plus the next faster one. Only the release button returns to auto.
     private void clickRate(double mouseX, double mouseY) {
         int top = this.y + RATE_TOP;
         if (this.rung >= 0 && inside(mouseX, mouseY, this.x + WIDTH - 17, top, 14)) {
@@ -186,7 +186,8 @@ final class MonitorMenu {
             run("throttle clear " + this.regionId);
         } else if (inside(mouseX, mouseY, this.x + 3, top, 14)) {
             setRate(Math.max(0, this.rung) + 1);
-        } else if (inside(mouseX, mouseY, this.x + WIDTH - 32, top, 14) && this.rung >= 0) {
+        } else if (inside(mouseX, mouseY, this.x + WIDTH - 32, top, 14)) {
+            // From auto this pins full speed.
             setRate(this.rung - 1);
         }
     }
@@ -194,7 +195,7 @@ final class MonitorMenu {
     private void setRate(int wanted) {
         List<String> labels = RegionThrottle.rungLabels();
         int next = Math.max(0, Math.min(labels.size() - 1, wanted));
-        this.rung = next == 0 ? -1 : next;
+        this.rung = next;
         run("throttle set " + this.regionId + " " + labels.get(next));
     }
 
