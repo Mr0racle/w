@@ -1,0 +1,33 @@
+modLoader = "javafml"
+loaderVersion = "${loader_version_range}"
+license = "${mod_license}"
+
+# Same mod id as the full mod: the network channels match, and both cannot be installed at once.
+[[mods]]
+modId = "${mod_id}"
+version = "${mod_version}"
+displayName = "wcpu client"
+credits = "Based on Tessellate by ColinVaughn (MIT license)"
+authors = "${mod_authors}"
+description = "Region map and overlay for servers running wcpu. Contains no server code."
+
+[[dependencies."${mod_id}"]]
+modId = "neoforge"
+type = "required"
+versionRange = "${neo_version_range}"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies."${mod_id}"]]
+modId = "minecraft"
+type = "required"
+versionRange = "${minecraft_version_range}"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies."${mod_id}"]]
+modId = "architectury"
+type = "required"
+versionRange = "[${architectury_api_version},14)"
+ordering = "NONE"
+side = "CLIENT"

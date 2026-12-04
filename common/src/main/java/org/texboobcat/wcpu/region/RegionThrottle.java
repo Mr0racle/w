@@ -175,8 +175,8 @@ public final class RegionThrottle {
     // A region runs keep of every divisor member slices per tick, so each rung is a rate of
     // keep/divisor: 20, 15, 10, 6.7, 5, 4, 2.5, 2, 1.25 and 1 TPS. The last rung is only used by the
     // extreme rule.
-    private static final int[] RUNG_KEEP = {1, 3, 1, 1, 1, 1, 1, 1, 1, 1};
-    private static final int[] RUNG_DIVISOR = {1, 4, 2, 3, 4, 5, 8, 10, 16, 20};
+    private static final int[] RUNG_KEEP = RungLadder.KEEP;
+    private static final int[] RUNG_DIVISOR = RungLadder.DIVISOR;
 
     static final int EXTREME_RUNG = RUNG_DIVISOR.length - 1;
     // A region steps back toward full speed only when its cost at the faster rate stays below this
@@ -187,11 +187,7 @@ public final class RegionThrottle {
 
     // The rates an admin can pin a region to: "1/1" is full speed, then 3/4, 1/2 ... 1/20.
     public static List<String> rungLabels() {
-        List<String> labels = new ArrayList<>();
-        for (int i = 0; i < RUNG_DIVISOR.length; i++) {
-            labels.add(RUNG_KEEP[i] + "/" + RUNG_DIVISOR[i]);
-        }
-        return labels;
+        return RungLadder.labels();
     }
 
     // The rung for a label from rungLabels(), or -1.

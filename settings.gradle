@@ -14,4 +14,4 @@ plugins {
 
 rootProject.name = 'wcpu'
 
-include 'common', 'fabric', 'neoforge'
+include 'common', 'fabric', 'neoforge', 'client'

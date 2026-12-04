@@ -4,7 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import org.texboobcat.wcpu.network.RegionVisualizationPayload;
-import org.texboobcat.wcpu.region.RegionThrottle;
+import org.texboobcat.wcpu.region.RungLadder;
 
 import java.util.List;
 import java.util.Locale;
@@ -106,7 +106,7 @@ final class MonitorMenu {
         if (this.rung < 0) {
             return tr("Rate: auto", "Частота: авто");
         }
-        String[] parts = RegionThrottle.rungLabels().get(this.rung).split("/");
+        String[] parts = RungLadder.labels().get(this.rung).split("/");
         double tps = 20.0 * Integer.parseInt(parts[0]) / Integer.parseInt(parts[1]);
         return String.format(Locale.ROOT, "%.1f TPS", tps);
     }
@@ -193,7 +193,7 @@ final class MonitorMenu {
     }
 
     private void setRate(int wanted) {
-        List<String> labels = RegionThrottle.rungLabels();
+        List<String> labels = RungLadder.labels();
         int next = Math.max(0, Math.min(labels.size() - 1, wanted));
         this.rung = next;
         run("throttle set " + this.regionId + " " + labels.get(next));

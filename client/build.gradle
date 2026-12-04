@@ -1,0 +1,50 @@
+// Client-only JAR for players: the region map and overlay, with no server code. Only the files
+// listed here are copied from the other modules, so nothing else can end up in the JAR.
+architectury {
+    platformSetupLoomIde()
+    neoForge()
+}
+
+loom.runs.clear()
+
+def sharedSources = tasks.register('sharedSources', Sync) {
+    from(project(':common').file('src/main/java')) {
+        include 'org/texboobcat/wcpu/client/*.java'
+        include 'org/texboobcat/wcpu/network/*Payload.java'
+        include 'org/texboobcat/wcpu/region/RegionSectionPos.java'
+        include 'org/texboobcat/wcpu/region/RungLadder.java'
+    }
+    from(project(':neoforge').file('src/main/java')) {
+        include 'org/texboobcat/wcpu/neoforge/NeoForgeRegionRenderEvents.java'
+    }
+    into layout.buildDirectory.dir('generated/sources/shared')
+}
+
+sourceSets.main.java.srcDir sharedSources
+sourceSets.main.resources.srcDir project(':neoforge').file('src/main/resources/assets').parentFile
+processResources {
+    exclude '*.mixins.json'
+}
+
+def generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+    def replaceProperties = [minecraft_version_range: rootProject.minecraft_version_range,
+                             neo_version_range      : rootProject.neo_version_range,
+                             loader_version_range   : rootProject.loader_version_range,
+                             mod_id                 : rootProject.mod_id,
+                             mod_license            : rootProject.mod_license,
+                             mod_version            : rootProject.mod_version,
+                             architectury_api_version: rootProject.architectury_api_version,
+                             mod_authors            : rootProject.mod_authors]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from 'src/main/templates'
+    into layout.buildDirectory.dir('generated/sources/modMetadata')
+}
+
+sourceSets.main.resources.srcDir generateModMetadata
+
+dependencies {
+    neoForge "net.neoforged:neoforge:${rootProject.neo_version}"
+    modImplementation "dev.architectury:architectury-neoforge:${rootProject.architectury_api_version}"
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+}

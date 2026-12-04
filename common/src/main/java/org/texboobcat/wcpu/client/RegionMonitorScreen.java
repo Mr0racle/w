@@ -11,7 +11,7 @@ import org.texboobcat.wcpu.network.MapTilesPayload;
 import org.texboobcat.wcpu.network.MonitorRequestPayload;
 import org.texboobcat.wcpu.network.RegionVisualizationPayload;
 import org.texboobcat.wcpu.region.RegionSectionPos;
-import org.texboobcat.wcpu.region.RegionThrottle;
+import org.texboobcat.wcpu.region.RungLadder;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -557,7 +557,7 @@ public final class RegionMonitorScreen extends Screen {
 
     private String rateText(RegionVisualizationPayload.Cell c) {
         if (c.forcedRung() >= 0) {
-            return RegionThrottle.rungLabels().get(c.forcedRung()) + tr(" pinned", " закр.");
+            return RungLadder.labels().get(c.forcedRung()) + tr(" pinned", " закр.");
         }
         return c.tickDivisor() <= 1 ? "20 TPS" : "20 / " + c.tickDivisor();
     }
@@ -580,7 +580,7 @@ public final class RegionMonitorScreen extends Screen {
             + (c.regionId() == this.payload.currentRegionId() ? tr("  you", "  вы") : "");
         g.drawString(this.font, name, x + 11, top + 3, MonitorStyle.TEXT, false);
         // Marks of what an admin has set: the pinned rate and the chosen worker.
-        String marks = (c.forcedRung() >= 0 ? RegionThrottle.rungLabels().get(c.forcedRung()) : "")
+        String marks = (c.forcedRung() >= 0 ? RungLadder.labels().get(c.forcedRung()) : "")
             + (c.pinnedWorker() >= 0 ? " T" + c.pinnedWorker() : "");
         g.drawString(this.font, marks, x + 17 + this.font.width(name), top + 3,
             MonitorStyle.ACCENT, false);

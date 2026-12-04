@@ -14,6 +14,7 @@ on:
       - '.github/workflows/build-neoforge.yml'
       - 'common/**'
       - 'neoforge/**'
+      - 'client/**'
       - 'gradle/**'
       - 'build.gradle'
       - 'gradle.properties'
@@ -52,6 +53,17 @@ jobs:
             !neoforge/build/libs/*-sources.jar
             !neoforge/build/libs/*-dev*.jar
           if-no-files-found: error
+      - name: Upload client JAR
+        uses: actions/upload-artifact@v7
+        with:
+          name: wcpu-client
+          path: |
+            client/build/libs/*.jar
+            !client/build/libs/*-sources.jar
+            !client/build/libs/*-dev*.jar
+          if-no-files-found: error
+      - name: List client JAR contents
+        run: unzip -Z1 "$(ls client/build/libs/*.jar | grep -v -e '-sources' -e '-dev')"
       - name: Publish release for a new version
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
@@ -64,9 +76,10 @@ jobs:
             exit 0
           fi
           jar=$(ls neoforge/build/libs/*.jar | grep -v -e '-sources' -e '-dev' | head -n 1)
+          client=$(ls client/build/libs/*.jar | grep -v -e '-sources' -e '-dev' | head -n 1)
           flags=""
           case "$version" in 1.2.*) flags="--prerelease" ;; esac
-          gh release create "$tag" "$jar" --target "$GITHUB_SHA" --title "wcpu ${version}" \
+          gh release create "$tag" "$jar" "$client" --target "$GITHUB_SHA" --title "wcpu ${version}" \
             --generate-notes $flags
       - name: Upload failure reports
         if: failure()
