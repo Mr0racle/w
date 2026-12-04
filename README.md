@@ -351,7 +351,7 @@ wcpu protects the shared state it knows about, but it cannot make unknown mod co
 
 ## Building
 
-GitHub Actions builds every push (`Build JAR` workflow, artifact `wcpu-neoforge`). Locally:
+GitHub Actions builds every push (`Build JAR` workflow, artifact `wcpu-server` and `wcpu-client`). Locally:
 
 ```
 ./gradlew build                 # requires JDK 21

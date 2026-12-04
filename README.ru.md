@@ -360,7 +360,7 @@ wcpu защищает общее состояние, о котором знае�
 
 ## Сборка
 
-GitHub Actions собирает каждый пуш (workflow `Build JAR`, артефакт `wcpu-neoforge`). Локально:
+GitHub Actions собирает каждый пуш (workflow `Build JAR`, артефакты `wcpu-server` и `wcpu-client`). Локально:
 
 ```
 ./gradlew build                 # нужен JDK 21
