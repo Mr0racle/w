@@ -7,8 +7,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          for b in https://maven.tterrag.com https://maven.createmod.net; do
-            for p in com/tterrag/registrate/Registrate dev/engine-room/flywheel/flywheel-neoforge-1.21.1 dev/engine-room/vanillin/vanillin-neoforge-1.21.1 net/createmod/ponder/ponder-neoforge; do
-              echo "== $b/$p"; curl -sS -m 30 $b/$p/maven-metadata.xml | grep -E "<version>|<latest>" | tail -4 | tr -s ' ' | paste -sd' '
-            done
-          done
+          curl -sS https://maven.tterrag.com/com/tterrag/registrate/Registrate/maven-metadata.xml | grep -oE "MC1\.21[^<]*" | paste -sd" "
