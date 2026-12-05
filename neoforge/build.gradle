@@ -48,6 +48,13 @@ loom {
 }
 
 configurations {
+    // The full Create JAR for the GameTest server's mods folder, so tests can load real chain
+    // conveyors. NeoForge unpacks the libraries Create carries inside it. Never part of our JAR.
+    createMod {
+        canBeResolved = true
+        canBeConsumed = false
+        transitive = false
+    }
     common {
         canBeResolved = true
         canBeConsumed = false
@@ -63,14 +70,11 @@ configurations {
 
 dependencies {
     neoForge "net.neoforged:neoforge:${rootProject.neo_version}"
+    createMod "com.simibubi.create:create-1.21.1:6.0.10-281"
     modImplementation "dev.architectury:architectury-neoforge:${rootProject.architectury_api_version}"
     modRuntimeOnly "curse.maven:cupboard-326652:8623569"
     // Compile-only: lets the link-network lock mixin name Create's types. Never bundled or run.
     modCompileOnly("com.simibubi.create:create-1.21.1:6.0.10-281:slim") { transitive = false }
-
-    // Create runs only inside the GameTest server (and dev runs), so tests can load real chain
-    // conveyors. It is not part of the shipped JAR. Create carries Registrate, Flywheel and Ponder inside its own JAR.
-    modLocalRuntime("com.simibubi.create:create-1.21.1:6.0.10-281") { transitive = false }
 
     common(project(path: ':common', configuration: 'namedElements')) { transitive false }
     shadowBundle(project(path: ':common', configuration: 'transformProductionNeoForge')) { transitive false }
@@ -85,6 +89,10 @@ tasks.matching { it.name == 'runGameTestServer' }.configureEach {
         def rules = file('../run/gametest/config/wcpu-special-rules.properties')
         rules.parentFile.mkdirs()
         rules.text = 'create-chain-conveyor=true\n'
+        copy {
+            from configurations.createMod
+            into file('../run/gametest/mods')
+        }
     }
 }
 
