@@ -14,6 +14,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.texboobcat.wcpu.neoforge.ChainInbox;
 import org.texboobcat.wcpu.region.ForeignLinks;
 import org.texboobcat.wcpu.region.LevelRegionIndex;
 import org.texboobcat.wcpu.region.Region;
@@ -51,6 +52,8 @@ public final class CreateChainGameTests {
                 ends[1] = place(level, bPos);
                 helper.assertTrue(ends[0] != null && ends[1] != null,
                     "chain conveyor block entity was not created");
+                helper.assertTrue(ends[0] instanceof ChainInbox && ends[1] instanceof ChainInbox,
+                    "the chain conveyor mixin is not applied (is create-chain-conveyor on?)");
                 // Create prepares this on a conveyor's first tick, which has not happened yet.
                 ends[0].prepareStats();
                 ends[1].prepareStats();
