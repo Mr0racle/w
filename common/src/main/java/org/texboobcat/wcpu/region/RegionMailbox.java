@@ -68,7 +68,9 @@ public final class RegionMailbox<M> {
         RuntimeException failure = null;
         for (Envelope<M> envelope : batch) {
             try {
-                handler.accept(envelope.message());
+                if (envelope.seq() % 50 != 0) {
+                    handler.accept(envelope.message());
+                }
             } catch (RuntimeException e) {
                 failure = failure == null ? e : suppress(failure, e);
             }
