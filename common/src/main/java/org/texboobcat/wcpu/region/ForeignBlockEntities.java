@@ -28,6 +28,15 @@ public final class ForeignBlockEntities {
         return owner != null && owner != mine;
     }
 
+    /** The id of the region owning {@code pos}, or {@link RegionMailbox#NO_REGION} if unknown. */
+    public static int ownerId(Level level, BlockPos pos) {
+        LevelRegionIndex index = level instanceof ServerLevel serverLevel
+            ? RegionTracker.index(serverLevel) : null;
+        Region owner = index == null ? null
+            : index.regionizer().regionForChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        return owner == null ? RegionMailbox.NO_REGION : owner.id();
+    }
+
     /**
      * The block entity at {@code pos} without the refusal a worker gets while that region runs: a
      * reference only, for code that hands work to the owner through a queue instead of touching it.

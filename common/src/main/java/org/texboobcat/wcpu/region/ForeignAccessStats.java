@@ -49,6 +49,16 @@ public final class ForeignAccessStats {
         return regionizer.hasCuts() && regionizer.siblingsOf(mine).contains(owner);
     }
 
+    /** The id of the region owning a chunk, for the link counters; a torn read is "unknown". */
+    static int ownerId(Regionizer regionizer, int chunkX, int chunkZ) {
+        try {
+            Region owner = regionizer.regionForChunk(chunkX, chunkZ);
+            return owner == null ? RegionMailbox.NO_REGION : owner.id();
+        } catch (RuntimeException tornRead) {
+            return RegionMailbox.NO_REGION;
+        }
+    }
+
     /** Whether {@code owner} is another region that is ticking its block entities right now. */
     static boolean busyForeign(Region mine, Regionizer regionizer, long chunkPos,
                                it.unimi.dsi.fastutil.ints.Int2ObjectMap<RegionTickState> states) {
@@ -58,8 +68,11 @@ public final class ForeignAccessStats {
             Region owner = regionizer.regionForChunkLong(chunkPos);
             RegionTickState state = owner == null || owner == mine ? null : states.get(owner.id());
             boolean busy = state != null && state.inBlockEntityPhase();
-            if (busy && isSibling(mine, owner, regionizer)) {
-                SplitStats.refusedBlockEntity();
+            if (busy) {
+                ForeignLinks.record(mine.id(), owner.id(), ForeignLinks.Kind.BLOCK_ENTITY);
+                if (isSibling(mine, owner, regionizer)) {
+                    SplitStats.refusedBlockEntity();
+                }
             }
             return busy;
         } catch (RuntimeException tornRead) {
@@ -95,6 +108,7 @@ public final class ForeignAccessStats {
             Region owner = regionizer.regionForSection(cell);
             RegionTickState state = owner == null || owner == mine ? null : states.get(owner.id());
             if (state != null && state.isInFlight()) {
+                ForeignLinks.record(mine.id(), owner.id(), ForeignLinks.Kind.ENTITY_SECTION);
                 if (isSibling(mine, owner, regionizer)) {
                     SplitStats.skippedEntityRead();
                 }
@@ -140,6 +154,7 @@ public final class ForeignAccessStats {
 
     public static void reset() {
         RACE_SKIPS.reset();
+        ForeignLinks.reset();
         BY_TYPE.clear();
     }
 }

@@ -10,6 +10,7 @@ import org.texboobcat.wcpu.Config;
 import org.texboobcat.wcpu.Lang;
 import org.texboobcat.wcpu.SablePlots;
 import org.texboobcat.wcpu.region.ForeignAccessStats;
+import org.texboobcat.wcpu.region.ForeignLinks;
 import org.texboobcat.wcpu.region.LevelRegionIndex;
 import org.texboobcat.wcpu.region.LoadBalancePlanner;
 import org.texboobcat.wcpu.region.MainThreadBoundaries;
@@ -157,6 +158,7 @@ final class WcpuReport {
             send(source, text(Lang.f("%d access(es) across running regions refused (safe)",
                 refused), ChatFormatting.YELLOW));
             send(source, text("  " + String.join(", ", ForeignAccessStats.top(4)), ChatFormatting.GRAY));
+            send(source, text("  links: " + String.join("; ", ForeignLinks.top(3)), ChatFormatting.GRAY));
         }
         sendSableLine(source);
         sendSpecialRulesLine(source);
