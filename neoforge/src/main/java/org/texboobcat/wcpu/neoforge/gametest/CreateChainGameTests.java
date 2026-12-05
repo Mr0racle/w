@@ -1,9 +1,10 @@
 package org.texboobcat.wcpu.neoforge.gametest;
 
-import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
 import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorPackage;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
@@ -28,6 +29,8 @@ public final class CreateChainGameTests {
     private static final int PACKAGES = 12;
     private static final float SPEED = 256f;
     private static final int APART = 160;
+    private static final ResourceLocation CHAIN_CONVEYOR =
+        ResourceLocation.fromNamespaceAndPath("create", "chain_conveyor");
 
     private CreateChainGameTests() {
     }
@@ -100,7 +103,7 @@ public final class CreateChainGameTests {
                 level.getChunk(center.x + x, center.z + z);
             }
         }
-        level.setBlock(pos, AllBlocks.CHAIN_CONVEYOR.getDefaultState(), 3);
+        level.setBlock(pos, BuiltInRegistries.BLOCK.get(CHAIN_CONVEYOR).defaultBlockState(), 3);
         return level.getBlockEntity(pos) instanceof ChainConveyorBlockEntity conveyor ? conveyor : null;
     }
 

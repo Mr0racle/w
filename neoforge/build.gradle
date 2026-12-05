@@ -75,6 +75,8 @@ dependencies {
     modRuntimeOnly "curse.maven:cupboard-326652:8623569"
     // Compile-only: lets the link-network lock mixin name Create's types. Never bundled or run.
     modCompileOnly("com.simibubi.create:create-1.21.1:6.0.10-281:slim") { transitive = false }
+    // Only so the Create GameTests compile: Create's block entities extend a Ponder interface.
+    modCompileOnly("net.createmod.ponder:ponder-neoforge:1.0.92+mc1.21.1") { transitive = false }
 
     common(project(path: ':common', configuration: 'namedElements')) { transitive false }
     shadowBundle(project(path: ':common', configuration: 'transformProductionNeoForge')) { transitive false }
