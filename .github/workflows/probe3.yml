@@ -1,0 +1,15 @@
+name: Probe3
+on:
+  push:
+    branches: [probe3]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sS -o s.jar https://maven.createmod.net/com/simibubi/create/create-1.21.1/6.0.10-281/create-1.21.1-6.0.10-281-sources.jar
+          mkdir src; cd src; unzip -q ../s.jar 'com/simibubi/create/content/kinetics/chainConveyor/*'; ls com/simibubi/create/content/kinetics/chainConveyor | paste -sd' ' | sed 's/^/FILES /'
+          f=com/simibubi/create/content/kinetics/chainConveyor/ChainConveyorBlockEntity.java
+          grep -nE "public .*\(|class |isSpeedRequirement|getSpeed|needsSpeed" $f | sed 's/^/CBE /' | cut -c1-200
+          awk '/public void tick\(\)/{p=1} p{print "TICK " $0} /^\t}$/{if(p){exit}}' $f | head -120
+          grep -nE "public .*\(" com/simibubi/create/content/kinetics/chainConveyor/ChainConveyorPackage.java | sed 's/^/PKG /' | cut -c1-200
