@@ -6,6 +6,7 @@
     <description>Complexity limits for production Java.</description>
     <!-- NeoForge requires runtime GameTests in main sources; they are test orchestration. -->
     <exclude-pattern>.*RegionalChunkGameTests\.java</exclude-pattern>
+    <exclude-pattern>.*CreateChainGameTests\.java</exclude-pattern>
 
     <rule ref="category/java/design.xml/CognitiveComplexity"/>
     <rule ref="category/java/design.xml/CyclomaticComplexity">
