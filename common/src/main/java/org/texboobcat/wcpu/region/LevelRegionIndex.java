@@ -510,7 +510,19 @@ public final class LevelRegionIndex implements RegionizerListener {
     }
 
     public void enqueueRegionWork(BlockPos pos, Runnable work) {
-        this.regionWork.add(pos, work);
+        int sender = RegionMailbox.senderId();
+        this.regionWork.add(sender, pos, work);
+        ForeignLinks.record(sender, ownerId(pos), ForeignLinks.Kind.MESSAGE);
+    }
+
+    // Only for the link counters: a torn read while the main thread rebuilds the maps is "unknown".
+    private int ownerId(BlockPos pos) {
+        try {
+            Region owner = this.regionizer.regionForChunk(pos.getX() >> 4, pos.getZ() >> 4);
+            return owner == null ? RegionMailbox.NO_REGION : owner.id();
+        } catch (RuntimeException tornRead) {
+            return RegionMailbox.NO_REGION;
+        }
     }
 
     private void drainRegionWork(@Nullable Region region) {

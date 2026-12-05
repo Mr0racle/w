@@ -16,7 +16,8 @@ public final class ForeignLinks {
 
     public enum Kind {
         BLOCK_ENTITY("block entity"),
-        ENTITY_SECTION("entity list");
+        ENTITY_SECTION("entity list"),
+        MESSAGE("message");
 
         private final String label;
 
