@@ -7,7 +7,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          B=https://maven.createmod.net
-          curl -sS $B/com/simibubi/create/create-1.21.1/6.0.10-281/create-1.21.1-6.0.10-281.pom | grep -E "groupId|artifactId|<version>|scope|classifier" | tr -s ' ' | paste -sd' ' | fold -w 200
-          for p in net/createmod/ponder/Ponder-NeoForge-1.21.1 dev/engine_room/flywheel/flywheel-neoforge-1.21.1 com/tterrag/registrate/Registrate; do echo "== $p"; curl -sS $B/$p/maven-metadata.xml | grep -E "<version>|latest|release"| tr -s ' ' | paste -sd' ' | fold -w 200; done
-          curl -sS $B/com/simibubi/create/create-1.21.1/6.0.10-281/ | grep -o 'href="[^"]*"' | head -20
+          curl -sS https://maven.createmod.net/com/simibubi/create/create-1.21.1/6.0.10-281/create-1.21.1-6.0.10-281.pom -o p.xml
+          python3 - <<'P'
+          import re
+          s=open('p.xml').read()
+          for d in re.findall(r'<dependency>(.*?)</dependency>',s,re.S):
+              g=lambda t:(re.search(r'<%s>(.*?)</%s>'%(t,t),d) or [0,''])[1]
+              print('DEP',g('groupId'),g('artifactId'),g('version'),g('scope'),g('classifier'))
+          print('REPOS',re.findall(r'<url>(.*?)</url>',s))
+          P
+          unzip -p <(curl -sS https://maven.createmod.net/com/simibubi/create/create-1.21.1/6.0.10-281/create-1.21.1-6.0.10-281.jar) META-INF/neoforge.mods.toml | grep -E "modId|versionRange|type =|mandatory" | head -60
