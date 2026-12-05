@@ -7,4 +7,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          curl -sS https://maven.tterrag.com/com/tterrag/registrate/Registrate/maven-metadata.xml | grep -oE "MC1\.21[^<]*" | paste -sd" "
+          curl -sS -o c.jar https://maven.createmod.net/com/simibubi/create/create-1.21.1/6.0.10-281/create-1.21.1-6.0.10-281.jar
+          echo "JARJAR: $(unzip -Z1 c.jar | grep -i 'jarjar' | paste -sd' ')"
+          unzip -p c.jar META-INF/neoforge.mods.toml | grep -E 'modId|versionRange|type' | paste -sd' ' | fold -w 180 | sed 's/^/TOML /'
