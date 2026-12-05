@@ -95,7 +95,7 @@ public final class RegionMailbox<M> {
             }
         }
         taken.sort(Comparator.<Envelope<M>>comparingInt(Envelope::sender)
-            .thenComparingLong(Envelope::seq));
+            .thenComparing(Comparator.<Envelope<M>>comparingLong(Envelope::seq).reversed()));
         return taken;
     }
 }
