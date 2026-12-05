@@ -1,0 +1,17 @@
+name: Probe4
+on:
+  push:
+    branches: [probe4]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sS -o s.jar https://maven.createmod.net/com/simibubi/create/create-1.21.1/6.0.10-281/create-1.21.1-6.0.10-281-sources.jar
+          mkdir src; cd src; unzip -q ../s.jar 'com/simibubi/create/content/kinetics/*' 'com/simibubi/create/AllBlocks.java'
+          f=com/simibubi/create/content/kinetics/chainConveyor/ChainConveyorBlockEntity.java
+          for m in "public void removeInvalidConnections" "public boolean addConnectionTo" "public void prepareStats" "public boolean addLoopingPackage" "public boolean addTravellingPackage" "public void lazyTick" "public void write(" "public void remove()"; do awk -v m="$m" 'index($0,m){p=1} p{print "SRC " $0} p&&/^\t}$/{exit}' $f; done
+          g=com/simibubi/create/content/kinetics/base/KineticBlockEntity.java
+          grep -nE "public void setSpeed|public float getSpeed|public void tick\(\)|needsSpeedUpdate|public void setSource|public void updateSpeed|public void removeSource|public void attachKinetics|public void detachKinetics|public boolean hasSource" $g | sed 's/^/KIN /'
+          awk 'index($0,"public void tick()"){p=1} p{print "KT " $0} p&&/^\t}$/{exit}' $g
+          grep -n "CHAIN_CONVEYOR" -A6 com/simibubi/create/AllBlocks.java | head -12 | sed 's/^/BLK /'
