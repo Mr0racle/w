@@ -7,8 +7,6 @@ import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorPackage;
 import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorRoutingTable;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Queue;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -20,6 +18,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.texboobcat.wcpu.neoforge.ChainInbox;
+import org.texboobcat.wcpu.neoforge.ChainMessage;
+import org.texboobcat.wcpu.region.ForeignLinks;
+import org.texboobcat.wcpu.region.RegionMailbox;
 import org.texboobcat.wcpu.region.ForeignBlockEntities;
 
 // Special rule "create-chain-conveyor". Applied only when that rule is on.
@@ -42,7 +43,7 @@ import org.texboobcat.wcpu.region.ForeignBlockEntities;
 public abstract class ChainConveyorInboxMixin implements ChainInbox {
 
     @Unique
-    private final Queue<Runnable> wcpu$inbox = new ConcurrentLinkedQueue<>();
+    private final RegionMailbox<ChainMessage> wcpu$inbox = new RegionMailbox<>();
 
     @Shadow
     public ChainConveyorRoutingTable routingTable;
@@ -54,33 +55,41 @@ public abstract class ChainConveyorInboxMixin implements ChainInbox {
     public abstract boolean addTravellingPackage(ChainConveyorPackage box, BlockPos connection);
 
     @Override
-    public void wcpu$enqueue(Runnable work) {
-        this.wcpu$inbox.add(work);
+    public void wcpu$post(int sender, ChainMessage message) {
+        this.wcpu$inbox.post(sender, message);
     }
 
-    @Override
-    public boolean wcpu$addLooping(ChainConveyorPackage box) {
-        return addLoopingPackage(box);
+    @Unique
+    private void wcpu$apply(ChainMessage message) {
+        switch (message) {
+            case ChainMessage.Looping looping -> addLoopingPackage(looping.box());
+            case ChainMessage.Travelling travelling ->
+                addTravellingPackage(travelling.box(), travelling.connection());
+            case ChainMessage.Advertise advertise -> wcpu$advertiseFrom(advertise);
+        }
     }
 
-    @Override
-    public boolean wcpu$addTravelling(ChainConveyorPackage box, BlockPos connection) {
-        return addTravellingPackage(box, connection);
-    }
-
-    @Override
-    public void wcpu$advertiseFrom(List<ChainConveyorRoutingTable.RoutingTableEntry> copy, BlockPos connection) {
+    // Applies a copy of a neighbour's routing entries as that neighbour's advertiseTo would.
+    @Unique
+    private void wcpu$advertiseFrom(ChainMessage.Advertise advertise) {
         ChainConveyorRoutingTable snapshot = new ChainConveyorRoutingTable();
-        snapshot.entriesByDistance.addAll(copy);
-        snapshot.advertiseTo(connection, this.routingTable);
+        snapshot.entriesByDistance.addAll(advertise.copy());
+        snapshot.advertiseTo(advertise.connection(), this.routingTable);
     }
 
     @Unique
     private void wcpu$drainInbox() {
-        Runnable work;
-        while ((work = this.wcpu$inbox.poll()) != null) {
-            work.run();
-        }
+        this.wcpu$inbox.deliver(message -> true, this::wcpu$apply);
+    }
+
+    // Posts to the conveyor's mailbox and counts the link, as the observer for what to move next.
+    @Unique
+    private static void wcpu$send(BlockEntity self, BlockEntity target, ChainMessage message) {
+        int sender = RegionMailbox.senderId();
+        ((ChainInbox) (Object) target).wcpu$post(sender, message);
+        ForeignLinks.record(sender,
+            ForeignBlockEntities.ownerId(self.getLevel(), target.getBlockPos()),
+            ForeignLinks.Kind.MESSAGE);
     }
 
     @Inject(method = "tick", at = @At("HEAD"), require = 0)
@@ -116,8 +125,7 @@ public abstract class ChainConveyorInboxMixin implements ChainInbox {
     private boolean wcpu$handOffLooping(ChainConveyorBlockEntity target, ChainConveyorPackage box,
                                         Operation<Boolean> original) {
         if (wcpu$otherRegion(target)) {
-            ChainInbox inbox = (ChainInbox) (Object) target;
-            inbox.wcpu$enqueue(() -> inbox.wcpu$addLooping(box));
+            wcpu$send((BlockEntity) (Object) this, target, new ChainMessage.Looping(box));
             return true;
         }
         return original.call(target, box);
@@ -130,8 +138,8 @@ public abstract class ChainConveyorInboxMixin implements ChainInbox {
     private boolean wcpu$handOffTravelling(ChainConveyorBlockEntity target, ChainConveyorPackage box,
                                            BlockPos connection, Operation<Boolean> original) {
         if (wcpu$otherRegion(target)) {
-            ChainInbox inbox = (ChainInbox) (Object) target;
-            inbox.wcpu$enqueue(() -> inbox.wcpu$addTravelling(box, connection));
+            wcpu$send((BlockEntity) (Object) this, target,
+                new ChainMessage.Travelling(box, connection));
             return true;
         }
         return original.call(target, box, connection);
@@ -154,7 +162,7 @@ public abstract class ChainConveyorInboxMixin implements ChainInbox {
             return;
         }
         List<ChainConveyorRoutingTable.RoutingTableEntry> copy = new ArrayList<>(mine.entriesByDistance);
-        target.wcpu$enqueue(() -> target.wcpu$advertiseFrom(copy, connection));
+        wcpu$send(self, found, new ChainMessage.Advertise(copy, connection));
     }
 
     @Unique

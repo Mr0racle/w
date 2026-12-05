@@ -16,40 +16,32 @@ final class RegionalTaskQueue {
     private record Task(BlockPos pos, Runnable work) {
     }
 
-    private final Queue<Task> pending = new ConcurrentLinkedQueue<>();
+    private final RegionMailbox<Task> mailbox = new RegionMailbox<>();
 
-    void add(BlockPos pos, Runnable work) {
-        this.pending.add(new Task(pos, work));
+    void add(int sender, BlockPos pos, Runnable work) {
+        this.mailbox.post(sender, new Task(pos, work));
     }
 
     boolean isEmpty() {
-        return this.pending.isEmpty();
+        return this.mailbox.isEmpty();
     }
 
     // Returns how many tasks this call ran, which is the region's queue load for the tick.
     int drain(@Nullable Region current, Function<BlockPos, Region> ownerAt) {
-        int remaining = this.pending.size();
-        int ran = 0;
-        while (remaining-- > 0) {
-            Task task = this.pending.poll();
-            if (task == null) {
-                return ran;
-            }
-            Region owner = ownerAt.apply(task.pos());
-            if ((current == null && owner == null)
-                || (current != null && owner != null && current.id() == owner.id())) {
-                task.work().run();
-                ran++;
-            } else {
-                this.pending.add(task);
-            }
+        return this.mailbox.deliver(task -> ownedBy(current, ownerAt.apply(task.pos())),
+            task -> task.work().run());
+    }
+
+    private static boolean ownedBy(@Nullable Region current, @Nullable Region owner) {
+        if (current == null) {
+            return owner == null;
         }
-        return ran;
+        return owner != null && current.id() == owner.id();
     }
 
     void dispatch(Collection<Region> regions, String levelKey,
                   Function<BlockPos, Region> ownerAt, boolean parallel) {
-        if (this.pending.isEmpty()) {
+        if (this.mailbox.isEmpty()) {
             return;
         }
         List<Runnable> tasks = new ArrayList<>(regions.size());

@@ -510,7 +510,11 @@ public final class LevelRegionIndex implements RegionizerListener {
     }
 
     public void enqueueRegionWork(BlockPos pos, Runnable work) {
-        this.regionWork.add(pos, work);
+        int sender = RegionMailbox.senderId();
+        this.regionWork.add(sender, pos, work);
+        ForeignLinks.record(sender,
+            ForeignAccessStats.ownerId(this.regionizer, pos.getX() >> 4, pos.getZ() >> 4),
+            ForeignLinks.Kind.MESSAGE);
     }
 
     private void drainRegionWork(@Nullable Region region) {
