@@ -90,7 +90,7 @@ tasks.matching { it.name == 'runGameTestServer' }.configureEach {
     doFirst {
         def rules = file('../run/gametest/config/wcpu-special-rules.properties')
         rules.parentFile.mkdirs()
-        rules.text = 'create-chain-conveyor=true\n'
+        rules.text = 'create-chain-conveyor=false\n'
         copy {
             from configurations.createMod
             into file('../run/gametest/mods')
