@@ -49,6 +49,16 @@ public final class ForeignAccessStats {
         return regionizer.hasCuts() && regionizer.siblingsOf(mine).contains(owner);
     }
 
+    /** The id of the region owning a chunk, for the link counters; a torn read is "unknown". */
+    static int ownerId(Regionizer regionizer, int chunkX, int chunkZ) {
+        try {
+            Region owner = regionizer.regionForChunk(chunkX, chunkZ);
+            return owner == null ? RegionMailbox.NO_REGION : owner.id();
+        } catch (RuntimeException tornRead) {
+            return RegionMailbox.NO_REGION;
+        }
+    }
+
     /** Whether {@code owner} is another region that is ticking its block entities right now. */
     static boolean busyForeign(Region mine, Regionizer regionizer, long chunkPos,
                                it.unimi.dsi.fastutil.ints.Int2ObjectMap<RegionTickState> states) {
