@@ -51,6 +51,9 @@ public final class CreateChainGameTests {
                 ends[1] = place(level, bPos);
                 helper.assertTrue(ends[0] != null && ends[1] != null,
                     "chain conveyor block entity was not created");
+                // Create prepares this on a conveyor's first tick, which has not happened yet.
+                ends[0].prepareStats();
+                ends[1].prepareStats();
                 helper.assertTrue(ends[0].addConnectionTo(bPos) && ends[1].addConnectionTo(aPos),
                     "could not connect the two chain conveyors");
             })
